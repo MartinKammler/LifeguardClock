@@ -205,6 +205,18 @@ function updateDatalist() {
     getKnownPersons().map(n => `<option value="${n.replace(/"/g,'&quot;')}">`).join('');
 }
 
+function populatePersonsList() {
+  const persons = getKnownPersons();
+  const container = document.getElementById('add-persons-list');
+  container.innerHTML = persons.map(name => {
+    const checked = filterPerson === name ? ' checked' : '';
+    return `<label style="display:flex;gap:8px;align-items:center;cursor:pointer;font-size:13px">
+      <input type="checkbox" value="${escHtml(name)}"${checked}>
+      ${escHtml(name)}
+    </label>`;
+  }).join('');
+}
+
 // ─── Cloud: Credentials & Helpers ────────────────────────────────────────────
 const IS_PROXY = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
 
@@ -1628,7 +1640,7 @@ function switchAddMode(mode) {
 
 function openAddModal() {
   const day = logData.logicalDay || new Date().toISOString().slice(0,10);
-  document.getElementById('add-nutzer').value  = filterPerson || '';
+  populatePersonsList();
   document.getElementById('add-typ').value     = _TYPES[0]?.logType || '';
   document.getElementById('add-von').value     = `${day}T08:00`;
   document.getElementById('add-bis').value     = `${day}T12:00`;
@@ -1850,16 +1862,25 @@ document.getElementById('add-von').addEventListener('input', updateDurPreview);
 document.getElementById('add-bis').addEventListener('input', updateDurPreview);
 document.getElementById('add-cancel').addEventListener('click', () =>
   document.getElementById('modal-add').close());
+document.getElementById('add-select-all').addEventListener('click', () => {
+  document.querySelectorAll('#add-persons-list input[type=checkbox]')
+    .forEach(cb => cb.checked = true);
+});
+document.getElementById('add-select-none').addEventListener('click', () => {
+  document.querySelectorAll('#add-persons-list input[type=checkbox]')
+    .forEach(cb => cb.checked = false);
+});
 document.getElementById('add-confirm').addEventListener('click', () => {
-  const nutzer = document.getElementById('add-nutzer').value.trim();
-  const typ    = document.getElementById('add-typ').value;
-  if (!nutzer) { showToast('Bitte Person eingeben.'); return; }
+  const checked = [...document.querySelectorAll('#add-persons-list input[type=checkbox]:checked')]
+    .map(cb => cb.value);
+  const typ = document.getElementById('add-typ').value;
+  if (checked.length === 0) { showToast('Bitte mindestens eine Person auswählen.'); return; }
   if (addMode === 'single') {
     const aktion = document.getElementById('add-aktion').value;
     const ts     = document.getElementById('add-ts').value;
     if (!ts) { showToast('Bitte Zeitpunkt ausfüllen.'); return; }
     document.getElementById('modal-add').close();
-    addSingle(nutzer, typ, aktion, localInputToIso(ts));
+    for (const nutzer of checked) addSingle(nutzer, typ, aktion, localInputToIso(ts));
   } else {
     const von = document.getElementById('add-von').value;
     const bis = document.getElementById('add-bis').value;
@@ -1867,8 +1888,9 @@ document.getElementById('add-confirm').addEventListener('click', () => {
     const ms = new Date(bis) - new Date(von);
     if (ms <= 0) { showToast('Bis muss nach Von liegen.'); return; }
     document.getElementById('modal-add').close();
-    addPair(nutzer, typ, localInputToIso(von), localInputToIso(bis));
+    for (const nutzer of checked) addPair(nutzer, typ, localInputToIso(von), localInputToIso(bis));
   }
+  if (checked.length > 1) showToast(`${checked.length} Personen hinzugefügt`);
 });
 
 document.getElementById('btn-cleanup').addEventListener('click', () =>
