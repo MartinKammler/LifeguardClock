@@ -156,7 +156,7 @@ function getDeviceId() {
   return id;
 }
 const DEVICE_ID   = getDeviceId();
-const APP_VERSION = '1.1.5';
+const APP_VERSION = '1.2.0';
 
 /* ── Proxy-Erkennung (admin-server.py auf localhost) ─────────
    Wenn die App über den lokalen Python-Proxy läuft, werden alle
@@ -1709,7 +1709,7 @@ async function fetchUserPif(userId) {
   let changed = false;
   for (const mon of months) {
     try {
-      const resp = await fetch(`${base}/lgc_pif_${userId}_${mon}.json`, { headers: hdrs });
+      const resp = await fetch(`${base}/lgc_pif_${userId}_${mon}.json`, { headers: hdrs, cache: 'no-store' });
       if (!resp.ok) continue;
       const data = await resp.json();
       if (mergeUserEntries(data.entries)) changed = true;
@@ -1862,7 +1862,7 @@ async function restoreUsersFromCloud() {
   if (btn) { btn.disabled = true; btn.textContent = 'Lade…'; }
   try {
     const r = await fetch(`${cloudDavBase(cfg)}/lgc_users.json`,
-      { headers: { 'Authorization': 'Basic ' + btoa(unescape(encodeURIComponent(`${cfg.user}:${cfg.pass}`))) } });
+      { headers: { 'Authorization': 'Basic ' + btoa(unescape(encodeURIComponent(`${cfg.user}:${cfg.pass}`))) }, cache: 'no-store' });
     if (!r.ok) { showToast(`Fehler beim Laden: HTTP ${r.status}`); return; }
     const data = await r.json();
     const ts = new Date(data.exported).toLocaleString('de-DE');
@@ -2079,7 +2079,8 @@ async function syncUsersFromCloud(silent = false) {
   if (!isCloudConfigured(cfg)) return false;
   try {
     const r = await fetch(`${cloudDavBase(cfg)}/lgc_users.json`, {
-      headers: { 'Authorization': 'Basic ' + btoa(unescape(encodeURIComponent(`${cfg.user}:${cfg.pass}`))) }
+      headers: { 'Authorization': 'Basic ' + btoa(unescape(encodeURIComponent(`${cfg.user}:${cfg.pass}`))) },
+      cache: 'no-store',
     });
     if (!r.ok) return false;
     const data = await r.json();

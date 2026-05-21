@@ -198,11 +198,11 @@ Kein Test-Runner nötig — direkt als HTML-Datei öffnen.
 ## Release
 
 ```powershell
-.\make-release.ps1 -Version "1.1.5"
+.\make-release.ps1 -Version "1.2.0"
 ```
 
-Erzeugt `LifeguardClock-v1.1.5.zip` ohne `config.js`.
-Vor dem Release `CACHE_NAME` in `sw.js` bumpen (`lgc-shell-v24` usw.).
+Erzeugt `LifeguardClock-v1.2.0.zip` ohne `config.js`.
+Vor dem Release `CACHE_NAME` in `sw.js` bumpen (`lgc-shell-v25` usw.).
 
 ---
 

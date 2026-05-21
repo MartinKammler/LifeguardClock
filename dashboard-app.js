@@ -480,9 +480,6 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
         const [y, m] = month.split('-').map(Number);
         const name = new Date(y, m-1, 1).toLocaleDateString('de-DE', { month:'long', year:'numeric' });
         html += `<div class="cal-month-label">${name}</div>`;
-        // Leertage vorne (Montag = 0)
-        const firstDow = (new Date(y, m-1, 1).getDay() + 6) % 7;
-        for (let i = 0; i < firstDow; i++) html += `<div class="cal-spacer"></div>`;
         const daysInMonth = new Date(y, m, 0).getDate();
         for (let d = 1; d <= daysInMonth; d++) {
           const iso = `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
@@ -774,6 +771,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
         const res = await fetch(base, {
           method: 'PROPFIND',
           headers: { Authorization: auth, Depth: '1', 'Content-Type': 'application/xml' },
+          cache: 'no-store',
         });
         if (res.status === 404) {
           btn.disabled = false; btn.textContent = '☁️ Cloud laden';
@@ -804,7 +802,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
             ? href
             : (creds.url.replace(/\/$/, '') + (href.startsWith('/') ? href : '/' + href));
           try {
-            const r = await fetch(fileUrl, { headers: { Authorization: auth } });
+            const r = await fetch(fileUrl, { headers: { Authorization: auth }, cache: 'no-store' });
             if (!r.ok) continue;
             const json = await r.json();
             const byDay = {};

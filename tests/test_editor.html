@@ -72,7 +72,9 @@ let logData   = null;
 let history   = [];
 let histIdx   = -1;
 let filterPerson = null;
-let editingId = null;
+let editingId    = null;
+let cloudIsPIF   = false;
+let cloudFileUrl = null;
 
 // ─── Funktionen aus editor.html (1:1 kopiert) ─────────────────────────────────
 function genId() { return Date.now() + Math.random(); }
@@ -159,8 +161,55 @@ function commit(fn) {
   pushHistory();
   renderAll();
 }
+function monthFromIso(iso) { return iso ? String(iso).slice(0, 7) : ''; }
+function pifMonthFromKey(key) {
+  const m = String(key).match(/lgc_pif_.+_(\d{4}-\d{2})\.json$/);
+  return m ? m[1] : '';
+}
+function pifUserIdFromKey(key) {
+  const m = String(key).match(/lgc_pif_(.+)_\d{4}-\d{2}\.json$/);
+  return m ? m[1] : '';
+}
+let _savedPifCalls = [];
+let _testCreds     = null;
+function getCloudCreds() { return _testCreds; }
+async function _saveEntriesToCloudPif(userId, month, entries) {
+  _savedPifCalls.push({ userId, month, entries: [...entries] });
+}
+
+function loadKnownUsers() {
+  try {
+    const arr = JSON.parse(localStorage.getItem('lgc_users') || 'null');
+    if (Array.isArray(arr) && arr.length) return arr;
+  } catch {}
+  if (typeof CONFIG !== 'undefined' && Array.isArray(CONFIG?.defaultUsers)) return CONFIG.defaultUsers;
+  return [];
+}
+
+function nutzerToUserId(name) {
+  const n = String(name || '').trim();
+  if (!n) return '';
+  const u = loadKnownUsers().find(u => u?.name === n);
+  if (u?.id) return u.id;
+  return n.toLowerCase()
+    .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+    .replace(/\s+/g, '_');
+}
+
 function addPair(nutzer, typ, vonIso, bisIso) {
   const durMs = new Date(bisIso) - new Date(vonIso);
+  const targetUserId = nutzerToUserId(nutzer);
+  if (cloudIsPIF && cloudFileUrl && logData?.userId && targetUserId && targetUserId !== logData.userId) {
+    const pairMonth = monthFromIso(vonIso);
+    const creds     = getCloudCreds();
+    if (pairMonth && creds) {
+      _saveEntriesToCloudPif(targetUserId, pairMonth, [
+        { id: genId(), nutzer, typ, aktion: 'start', zeitstempel: vonIso },
+        { id: genId(), nutzer, typ, aktion: 'stop',  zeitstempel: bisIso, dauer_ms: durMs },
+      ], creds).catch(() => {});
+      return;
+    }
+  }
   commit(() => {
     logData.log.push(
       { id: genId(), nutzer, typ, aktion: 'start', zeitstempel: vonIso },
@@ -168,13 +217,27 @@ function addPair(nutzer, typ, vonIso, bisIso) {
     );
   });
 }
+function addSingle(nutzer, typ, aktion, zeitstempel) {
+  const targetUserId = nutzerToUserId(nutzer);
+  if (cloudIsPIF && cloudFileUrl && logData?.userId && targetUserId && targetUserId !== logData.userId) {
+    const month = monthFromIso(zeitstempel);
+    const creds = getCloudCreds();
+    if (month && creds) {
+      _saveEntriesToCloudPif(targetUserId, month,
+        [{ id: genId(), nutzer, typ, aktion, zeitstempel }], creds).catch(() => {});
+      return;
+    }
+  }
+  commit(() => {
+    logData.log.push({ id: genId(), nutzer, typ, aktion, zeitstempel });
+  });
+}
 function deleteEntry(id) {
   commit(() => { logData.log = logData.log.filter(e => e.id !== id); });
 }
 function getKnownPersons() {
   const names = new Set();
-  if (typeof CONFIG !== 'undefined' && CONFIG?.defaultUsers)
-    CONFIG.defaultUsers.forEach(u => names.add(u.name));
+  loadKnownUsers().forEach(u => u?.name && names.add(u.name));
   logData?.log?.forEach(e => e.nutzer && names.add(e.nutzer));
   return [...names].sort();
 }
@@ -1088,6 +1151,266 @@ suite('Suite 17 – Multi-Person addPair');
   for (const nutzer of ['Anna', 'Ben', 'Clara'])
     addPair(nutzer, 'anwesenheit', TS08, TS12);
   eq('17-5: histIdx += 3 (3 Undo-Schritte)', idxBefore + 3, histIdx);
+})();
+
+// ─── Suite 18 – addPair PIF-Routing ──────────────────────────────────────────
+suite('Suite 18 – addPair: PIF-Routing für Fremdpersonen (Display-Name → lowercase userId)');
+
+// In Produktion: logData.userId = "anna_mueller" (lowercase) und nutzer = "Anna Müller" (Display Name).
+// nutzerToUserId() macht das Mapping über localStorage.lgc_users (kanonisch, syncen aus lgc_users.json).
+// Hier wird die Liste explizit gesetzt, damit die Tests deterministisch sind.
+localStorage.setItem('lgc_users', JSON.stringify([
+  { id: 'anna_mueller', name: 'Anna Müller' },
+  { id: 'ben_schulz',   name: 'Ben Schulz'  },
+  { id: 'clara_weber',  name: 'Clara Weber' },
+]));
+
+// 18-1: cloudIsPIF=false → Fremdperson trotzdem in logData.log (Regression)
+(() => {
+  cloudIsPIF = false; cloudFileUrl = null; _savedPifCalls = []; _testCreds = null;
+  initLogData([]); logData.userId = 'anna_mueller';
+  addPair('Ben Schulz', 'anwesenheit', TS08, TS12);
+  eq('18-1: cloudIsPIF=false → in logData.log', 2, logData.log.length);
+  eq('18-1: keine PIF-Calls',                   0, _savedPifCalls.length);
+})();
+
+// 18-2: cloudIsPIF=true, nutzer (Display Name) == home person → in logData.log
+(() => {
+  cloudIsPIF = true; cloudFileUrl = '/pif/anna_mueller.json'; _savedPifCalls = [];
+  _testCreds = { url: '', user: 'u', pass: 'p' };
+  initLogData([]); logData.userId = 'anna_mueller';
+  addPair('Anna Müller', 'anwesenheit', TS08, TS12);
+  eq('18-2: home person (Display Name → home userId) → in logData.log', 2, logData.log.length);
+  eq('18-2: keine PIF-Calls',                                            0, _savedPifCalls.length);
+})();
+
+// 18-3: cloudIsPIF=true, Fremdperson → _saveEntriesToCloudPif mit lowercase userId
+(() => {
+  cloudIsPIF = true; cloudFileUrl = '/pif/anna_mueller.json'; _savedPifCalls = [];
+  _testCreds = { url: '', user: 'u', pass: 'p' };
+  initLogData([]); logData.userId = 'anna_mueller';
+  addPair('Ben Schulz', 'anwesenheit', TS08, TS12);
+  eq('18-3: PIF-Call ausgelöst',           1,            _savedPifCalls.length);
+  eq('18-3: userId = ben_schulz (lower)',  'ben_schulz', _savedPifCalls[0]?.userId);
+  eq('18-3: month korrekt',                TS08.slice(0, 7), _savedPifCalls[0]?.month);
+})();
+
+// 18-4: cloudIsPIF=true, Fremdperson → NICHT in logData.log
+(() => {
+  cloudIsPIF = true; cloudFileUrl = '/pif/anna_mueller.json'; _savedPifCalls = [];
+  _testCreds = { url: '', user: 'u', pass: 'p' };
+  initLogData([]); logData.userId = 'anna_mueller';
+  addPair('Ben Schulz', 'anwesenheit', TS08, TS12);
+  eq('18-4: logData.log bleibt leer', 0, logData.log.length);
+})();
+
+// 18-5: cloudIsPIF=true, kein userId → Fallback in logData.log
+(() => {
+  cloudIsPIF = true; cloudFileUrl = '/pif/anna_mueller.json'; _savedPifCalls = [];
+  _testCreds = { url: '', user: 'u', pass: 'p' };
+  initLogData([]); // logData.userId bleibt undefined
+  addPair('Ben Schulz', 'anwesenheit', TS08, TS12);
+  eq('18-5: kein userId → Fallback in logData.log', 2, logData.log.length);
+  eq('18-5: keine PIF-Calls',                       0, _savedPifCalls.length);
+})();
+
+// 18-6: mehrere Personen – home in Log, andere per PIF-Call mit korrekten userIds
+(() => {
+  cloudIsPIF = true; cloudFileUrl = '/pif/anna_mueller.json'; _savedPifCalls = [];
+  _testCreds = { url: '', user: 'u', pass: 'p' };
+  initLogData([]); logData.userId = 'anna_mueller';
+  addPair('Anna Müller', 'anwesenheit', TS08, TS12);
+  addPair('Ben Schulz',  'anwesenheit', TS08, TS12);
+  addPair('Clara Weber', 'anwesenheit', TS08, TS12);
+  eq('18-6: nur Anna in logData.log (2 Einträge)', 2, logData.log.length);
+  eq('18-6: Ben + Clara per PIF (2 Calls)',        2, _savedPifCalls.length);
+  ok('18-6: ben_schulz-Call vorhanden',  _savedPifCalls.some(c => c.userId === 'ben_schulz'));
+  ok('18-6: clara_weber-Call vorhanden', _savedPifCalls.some(c => c.userId === 'clara_weber'));
+  // Wichtig: die Display-Namen ('Ben Schulz') dürfen NIE als userId im Dateinamen landen
+  ok('18-6: kein Display-Name als userId', !_savedPifCalls.some(c => /[A-Z ]/.test(c.userId || '')));
+})();
+
+// 18-7: Fallback-Transformation bei unbekannter Person (nicht in CONFIG)
+(() => {
+  cloudIsPIF = true; cloudFileUrl = '/pif/anna_mueller.json'; _savedPifCalls = [];
+  _testCreds = { url: '', user: 'u', pass: 'p' };
+  initLogData([]); logData.userId = 'anna_mueller';
+  addPair('Bärbel Pößler', 'anwesenheit', TS08, TS12);
+  eq('18-7: Fallback erzeugt baerbel_poessler', 'baerbel_poessler', _savedPifCalls[0]?.userId);
+})();
+
+// ─── Suite 19 – addSingle PIF-Routing ────────────────────────────────────────
+suite('Suite 19 – addSingle: PIF-Routing für Fremdpersonen (Display-Name → lowercase userId)');
+
+// 19-1: cloudIsPIF=false → in logData.log
+(() => {
+  cloudIsPIF = false; cloudFileUrl = null; _savedPifCalls = []; _testCreds = null;
+  initLogData([]); logData.userId = 'anna_mueller';
+  addSingle('Ben Schulz', 'anwesenheit', 'start', TS08);
+  eq('19-1: cloudIsPIF=false → in logData.log', 1, logData.log.length);
+  eq('19-1: keine PIF-Calls',                   0, _savedPifCalls.length);
+})();
+
+// 19-2: cloudIsPIF=true, home person → in logData.log
+(() => {
+  cloudIsPIF = true; cloudFileUrl = '/pif/anna_mueller.json'; _savedPifCalls = [];
+  _testCreds = { url: '', user: 'u', pass: 'p' };
+  initLogData([]); logData.userId = 'anna_mueller';
+  addSingle('Anna Müller', 'anwesenheit', 'start', TS08);
+  eq('19-2: home person → in logData.log', 1, logData.log.length);
+  eq('19-2: keine PIF-Calls',             0, _savedPifCalls.length);
+})();
+
+// 19-3: cloudIsPIF=true, Fremdperson → PIF-Call mit lowercase userId
+(() => {
+  cloudIsPIF = true; cloudFileUrl = '/pif/anna_mueller.json'; _savedPifCalls = [];
+  _testCreds = { url: '', user: 'u', pass: 'p' };
+  initLogData([]); logData.userId = 'anna_mueller';
+  addSingle('Ben Schulz', 'anwesenheit', 'start', TS08);
+  eq('19-3: PIF-Call ausgelöst',          1,            _savedPifCalls.length);
+  eq('19-3: userId = ben_schulz (lower)', 'ben_schulz', _savedPifCalls[0]?.userId);
+})();
+
+// 19-4: cloudIsPIF=true, Fremdperson → NICHT in logData.log
+(() => {
+  cloudIsPIF = true; cloudFileUrl = '/pif/anna_mueller.json'; _savedPifCalls = [];
+  _testCreds = { url: '', user: 'u', pass: 'p' };
+  initLogData([]); logData.userId = 'anna_mueller';
+  addSingle('Ben Schulz', 'anwesenheit', 'start', TS08);
+  eq('19-4: logData.log bleibt leer', 0, logData.log.length);
+})();
+
+// 19-5: Entry-Felder korrekt im PIF-Call (nutzer bleibt Display Name, userId ist lowercase)
+(() => {
+  cloudIsPIF = true; cloudFileUrl = '/pif/anna_mueller.json'; _savedPifCalls = [];
+  _testCreds = { url: '', user: 'u', pass: 'p' };
+  initLogData([]); logData.userId = 'anna_mueller';
+  addSingle('Ben Schulz', 'wachstunde_ehrenamtlich', 'stop', TS12);
+  const call = _savedPifCalls[0];
+  eq('19-5: 1 Entry im Call',     1,                         call?.entries?.length);
+  eq('19-5: nutzer = Display Name', 'Ben Schulz',            call?.entries?.[0]?.nutzer);
+  eq('19-5: typ korrekt',         'wachstunde_ehrenamtlich', call?.entries?.[0]?.typ);
+  eq('19-5: aktion korrekt',      'stop',                    call?.entries?.[0]?.aktion);
+  eq('19-5: zeitstempel korrekt', TS12,                      call?.entries?.[0]?.zeitstempel);
+  eq('19-5: PIF-userId ist lowercase', 'ben_schulz',         call?.userId);
+})();
+
+// Reset lgc_users (war für Suite 18+19 gefüllt) und PIF-State nach Tests
+localStorage.removeItem('lgc_users');
+// Reset PIF-State nach Tests
+cloudIsPIF = false; cloudFileUrl = null; _testCreds = null; _savedPifCalls = [];
+
+// ─── Suite 20 – Cross-Person Erkennung in detectCrossPersonEntries ─────────────
+suite('Suite 20 – Cross-Person: Fremdeintrag-Erkennung und -Routing');
+
+// Hilfsfunktion: simuliert den Cross-Person-Block aus fetchAndValidate
+// Gibt { modifiedCache, pendingByKey, totalMoved } zurück.
+function detectCrossPersonEntries(pifCache) {
+  const cache      = JSON.parse(JSON.stringify(pifCache)); // deep copy
+  const cacheModified = {};
+  const pendingByKey  = {};
+
+  for (const [href, pif] of Object.entries(cache)) {
+    const ownerId = pif.userId;
+    if (!ownerId) continue;
+    const wrong = pif.entries.filter(e => e.nutzer !== ownerId);
+    if (wrong.length === 0) continue;
+
+    const corrected = { ...pif, entries: pif.entries.filter(e => e.nutzer === ownerId) };
+    cache[href] = corrected;
+    cacheModified[href] = corrected;
+
+    for (const entry of wrong) {
+      const month = pifMonthFromKey(href);
+      const k     = `${entry.nutzer}\x00${month}`;
+      if (!pendingByKey[k]) pendingByKey[k] = { userId: entry.nutzer, month, entries: [] };
+      pendingByKey[k].entries.push(entry);
+    }
+  }
+
+  const totalMoved = Object.values(pendingByKey).reduce((s, v) => s + v.entries.length, 0);
+  return { modifiedCache: cache, cacheModified, pendingByKey, totalMoved };
+}
+
+// 20-1: Saubere PIFs → kein Eingriff
+(() => {
+  const pifCache = {
+    'lgc_pif_Anna_2026-01.json': { userId: 'Anna', entries: [
+      { nutzer: 'Anna', typ: 'anwesenheit', aktion: 'start', zeitstempel: TS08 },
+    ]},
+    'lgc_pif_Ben_2026-01.json': { userId: 'Ben', entries: [
+      { nutzer: 'Ben', typ: 'anwesenheit', aktion: 'start', zeitstempel: TS08 },
+    ]},
+  };
+  const { totalMoved, cacheModified } = detectCrossPersonEntries(pifCache);
+  eq('20-1: keine Fremdeinträge → totalMoved=0',      0, totalMoved);
+  eq('20-1: keine Änderungen im Cache',                0, Object.keys(cacheModified).length);
+})();
+
+// 20-2: Bens Eintrag steckt in Annas PIF → wird erkannt
+(() => {
+  const pifCache = {
+    'lgc_pif_Anna_2026-01.json': { userId: 'Anna', entries: [
+      { nutzer: 'Anna', typ: 'anwesenheit', aktion: 'start', zeitstempel: TS08 },
+      { nutzer: 'Ben',  typ: 'anwesenheit', aktion: 'start', zeitstempel: TS08 }, // falsch!
+    ]},
+    'lgc_pif_Ben_2026-01.json': { userId: 'Ben', entries: [] },
+  };
+  const { totalMoved, pendingByKey, modifiedCache } = detectCrossPersonEntries(pifCache);
+  eq('20-2: totalMoved = 1',                          1, totalMoved);
+  eq('20-2: Annas PIF hat noch 1 Eintrag',            1, modifiedCache['lgc_pif_Anna_2026-01.json'].entries.length);
+  eq('20-2: Annas Eintrag bleibt Anna',               'Anna', modifiedCache['lgc_pif_Anna_2026-01.json'].entries[0].nutzer);
+  ok('20-2: pendingByKey-Eintrag für Ben vorhanden',  !!Object.values(pendingByKey).find(p => p.userId === 'Ben'));
+})();
+
+// 20-3: Ziel-PIF ist im Cache → Eintrag wird dorthin verschoben
+(() => {
+  const pifCache = {
+    'lgc_pif_Anna_2026-01.json': { userId: 'Anna', entries: [
+      { nutzer: 'Ben', typ: 'anwesenheit', aktion: 'start', zeitstempel: TS08 },
+    ]},
+    'lgc_pif_Ben_2026-01.json': { userId: 'Ben', entries: [] },
+  };
+  const { modifiedCache, pendingByKey } = detectCrossPersonEntries(pifCache);
+  // Simuliere den Routing-Schritt (targetHref vorhanden)
+  for (const { userId, month, entries } of Object.values(pendingByKey)) {
+    const targetHref = Object.keys(modifiedCache).find(
+      k => pifUserIdFromKey(k) === userId && pifMonthFromKey(k) === month
+    );
+    if (targetHref)
+      modifiedCache[targetHref] = { ...modifiedCache[targetHref],
+        entries: [...modifiedCache[targetHref].entries, ...entries] };
+  }
+  eq('20-3: Annas PIF leer',                          0, modifiedCache['lgc_pif_Anna_2026-01.json'].entries.length);
+  eq('20-3: Bens PIF hat 1 Eintrag',                  1, modifiedCache['lgc_pif_Ben_2026-01.json'].entries.length);
+  eq('20-3: Bens Eintrag nutzer=Ben',                 'Ben', modifiedCache['lgc_pif_Ben_2026-01.json'].entries[0].nutzer);
+})();
+
+// 20-4: Mehrere Fremdeinträge verschiedener Personen
+(() => {
+  const pifCache = {
+    'lgc_pif_Anna_2026-01.json': { userId: 'Anna', entries: [
+      { nutzer: 'Anna',  typ: 'anwesenheit', aktion: 'start', zeitstempel: TS08 },
+      { nutzer: 'Ben',   typ: 'anwesenheit', aktion: 'start', zeitstempel: TS08 },
+      { nutzer: 'Clara', typ: 'anwesenheit', aktion: 'start', zeitstempel: TS08 },
+    ]},
+  };
+  const { totalMoved, pendingByKey, modifiedCache } = detectCrossPersonEntries(pifCache);
+  eq('20-4: totalMoved = 2 (Ben + Clara)',            2, totalMoved);
+  eq('20-4: Annas PIF hat 1 Eintrag (nur Anna)',      1, modifiedCache['lgc_pif_Anna_2026-01.json'].entries.length);
+  const userIds = Object.values(pendingByKey).map(p => p.userId).sort();
+  eq('20-4: pendingByKey enthält Ben und Clara',      ['Ben','Clara'], userIds);
+})();
+
+// 20-5: PIF ohne userId → wird ignoriert
+(() => {
+  const pifCache = {
+    'lgc_pif__2026-01.json': { entries: [
+      { nutzer: 'Anna', typ: 'anwesenheit', aktion: 'start', zeitstempel: TS08 },
+    ]},
+  };
+  const { totalMoved } = detectCrossPersonEntries(pifCache);
+  eq('20-5: PIF ohne userId → kein Eingriff', 0, totalMoved);
 })();
 
 render();

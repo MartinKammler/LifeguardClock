@@ -4,6 +4,69 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.2.0] – 2026-05-21
+
+### Behoben
+
+- **Multi-Person-Stempelung im Editor schreibt jetzt korrekt in die jeweilige PIF-Datei**
+  (`editor-app.js`): `addPair` und `addSingle` haben einen PIF-Routing-Guard. Bei
+  Stempelung für eine andere Person als die geladene wird direkt in deren PIF geschrieben.
+  Der Vergleich `nutzer !== logData.userId` wurde gegen `nutzerToUserId(nutzer) !== logData.userId`
+  ersetzt, weil `nutzer` Display-Name (`Martin Kammler`) und `userId` lowercase
+  (`martin_kammler`) ist und sie nie direkt gleich sind.
+
+- **Browser-Cache hält keine veralteten Cloud-Daten mehr fest**: `cache: 'no-store'`
+  zu allen GET-/PROPFIND-Fetches gegen Nextcloud hinzugefügt in `editor-app.js` (6),
+  `dashboard-app.js` (2), `admin-app.js` (11) und `lifeguardclock.js` (3). Vorher
+  konnte der Browser eine alte (z. B. leere) PIF-Antwort liefern, sodass das
+  Dashboard oder der Editor falsche Daten anzeigte und beim Speichern
+  überschrieb.
+
+- **Editor zeigt nach „Alle prüfen" auch beim Datei-Laden wieder die Tabelle**
+  (`editor-app.js`): `renderAll()` versteckt jetzt das Validation-Panel beim Wechsel
+  auf Tabelle/Timeline. `loadFromCloud` / `loadFile` / `newFile` setzen `activeTab`
+  zurück auf `'table'` und aktualisieren den Tab-Button-State.
+
+- **`loadFile` erkennt PIF-Dateien beim Drag-and-Drop** (`editor-app.js`):
+  `cloudIsPIF = isPIF` statt fest `false` setzen.
+
+### Geändert
+
+- **`nutzerToUserId(name)` neu in `editor-app.js`**: Mapping Display-Name → userId
+  über `localStorage.lgc_users` (kanonische Quelle aus `lgc_users.json`), Fallback
+  `CONFIG.defaultUsers`, sonst deterministische Transformation
+  (lowercase + ä→ae/ö→oe/ü→ue/ß→ss + Spaces→`_`).
+
+- **`refreshUsersFromCloud()` neu in `editor-app.js`**: Holt `lgc_users.json` aus
+  Cloud und cached in `localStorage`. Wird beim Datei-Laden und bei „Alle prüfen"
+  automatisch ausgeführt.
+
+- **`getKnownPersons()` (`editor-app.js`)**: Nutzt jetzt `loadKnownUsers()` statt
+  nur `CONFIG.defaultUsers`. Damit sieht der Editor alle 22 in `lgc_users.json`
+  hinterlegten Personen statt nur die aus `config.js`.
+
+- **Dashboard-Kalender** (`dashboard.html`, `dashboard-app.js`): `cal-spacer`
+  (Leertage am Monatsanfang) entfernt — der Kalender startet jetzt direkt mit dem
+  1. des Monats.
+
+### Tests
+
+- **Suite 18 + 19** (`tests/test_editor.html`): Komplett überarbeitet, testen
+  jetzt das realistische Produktions-Szenario mit lowercase userId
+  (`anna_mueller`) und Display-Name nutzer (`Anna Müller`). Suite 18 hat
+  7 Tests (inkl. Fallback-Transformation für `Bärbel Pößler` → `baerbel_poessler`),
+  Suite 19 hat 5 Tests. Setup nutzt `localStorage.lgc_users`.
+
+### Service Worker
+
+- Cache-Version auf `lgc-shell-v25` erhöht.
+
+### Version
+
+- `APP_VERSION` auf `'1.2.0'` gesetzt.
+
+---
+
 ## [1.1.5] – 2026-05-13
 
 ### Geändert

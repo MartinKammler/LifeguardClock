@@ -50,6 +50,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       const res = await fetch(base, {
         method: 'PROPFIND',
         headers: { Authorization: authHeader(creds), Depth: '1' },
+        cache: 'no-store',
       });
       if (res.status === 404) {
         toast('Noch keine Geräte-Daten in der Cloud gefunden.', 'info');
@@ -183,7 +184,8 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       const url = buildWebDavBase(creds) + '/lgc_users.json';
       const res = await fetch(url, {
         method: 'GET',
-        headers: { 'Authorization': authHeader(creds) }
+        headers: { 'Authorization': authHeader(creds) },
+        cache: 'no-store',
       });
       if (res.status === 404) {
         setStatus('green', 'Verbunden (neu)');
@@ -641,7 +643,8 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
         headers: {
           'Authorization': authHeader(creds),
           'Depth': '0'
-        }
+        },
+        cache: 'no-store',
       });
       if (res.ok || res.status === 207 || res.status === 404) {
         setStatus('green', 'Verbunden');
@@ -746,7 +749,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
 
     // Typen laden
     try {
-      const res = await fetch(`${base}/lgc_types.json`, { headers: hdrs });
+      const res = await fetch(`${base}/lgc_types.json`, { headers: hdrs, cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data.types)) {
@@ -775,7 +778,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
 
     // Events laden
     try {
-      const res = await fetch(`${base}/lgc_events.json`, { headers: hdrs });
+      const res = await fetch(`${base}/lgc_events.json`, { headers: hdrs, cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data.events)) {
@@ -1064,6 +1067,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
     try {
       const res = await fetch(`${buildWebDavBase(creds)}/lgc_types.json`, {
         headers: { Authorization: authHeader(creds) },
+        cache: 'no-store',
       });
       if (res.status === 404) {
         if (Array.isArray(window.CONFIG?.types) && window.CONFIG.types.length > 0) {
@@ -1179,7 +1183,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
     btn.disabled = true; btn.textContent = 'Lade…';
     try {
       const url = buildWebDavBase(creds) + `/lgc_config_${deviceId}.json`;
-      const res = await fetch(url, { headers: { 'Authorization': authHeader(creds) } });
+      const res = await fetch(url, { headers: { 'Authorization': authHeader(creds) }, cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       const cfg = data.config || data;
@@ -1446,6 +1450,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
     try {
       const res = await fetch(`${buildWebDavBase(creds)}/lgc_events.json`, {
         headers: { Authorization: authHeader(creds) },
+        cache: 'no-store',
       });
       if (res.status === 404) {
         toast('lgc_events.json noch nicht vorhanden – Events neu erstellen und speichern.', 'info');
@@ -1520,6 +1525,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
         const res = await fetch(base, {
           method: 'PROPFIND',
           headers: { Authorization: auth, Depth: '1' },
+          cache: 'no-store',
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const xml = await res.text();
@@ -1551,7 +1557,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
           : (creds.url.replace(/\/$/, '') + (href.startsWith('/') ? href : '/' + href));
         let json;
         try {
-          const res = await fetch(fileUrl, { headers: { Authorization: auth } });
+          const res = await fetch(fileUrl, { headers: { Authorization: auth }, cache: 'no-store' });
           if (!res.ok) { logFn?.(`  Überspringe ${href.split('/').pop()}: HTTP ${res.status}`); continue; }
           json = await res.json();
         } catch (e) {
@@ -1600,7 +1606,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
         const existingKeys    = new Set();
         const existingEntries = [];
         try {
-          const res = await fetch(pifUrl, { headers: { Authorization: auth } });
+          const res = await fetch(pifUrl, { headers: { Authorization: auth }, cache: 'no-store' });
           if (res.ok) {
             const data = await res.json();
             if (Array.isArray(data.entries)) {

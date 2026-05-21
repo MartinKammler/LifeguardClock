@@ -192,13 +192,52 @@ function fmtTime(iso) {
   return new Date(iso).toLocaleTimeString('de-DE', { hour:'2-digit', minute:'2-digit' });
 }
 
-// ─── Personen (config.js + geladene Datei) ────────────────────────────────────
+// ─── Personen (lgc_users / config.js + geladene Datei) ────────────────────────
 function getKnownPersons() {
   const names = new Set();
-  if (typeof CONFIG !== 'undefined' && CONFIG?.defaultUsers)
-    CONFIG.defaultUsers.forEach(u => names.add(u.name));
+  loadKnownUsers().forEach(u => u?.name && names.add(u.name));
   logData?.log?.forEach(e => e.nutzer && names.add(e.nutzer));
   return [...names].sort();
+}
+
+// Liefert die bekannte Nutzerliste: bevorzugt aus localStorage (lgc_users — von der
+// Hauptapp/Admin synchronisierte Variante von lgc_users.json), Fallback auf CONFIG.defaultUsers.
+function loadKnownUsers() {
+  try {
+    const arr = JSON.parse(localStorage.getItem('lgc_users') || 'null');
+    if (Array.isArray(arr) && arr.length) return arr;
+  } catch {}
+  if (typeof CONFIG !== 'undefined' && Array.isArray(CONFIG?.defaultUsers)) return CONFIG.defaultUsers;
+  return [];
+}
+
+// Lädt lgc_users.json einmalig aus der Cloud (wenn Credentials vorhanden) und cached
+// das Ergebnis in localStorage, damit nutzerToUserId zuverlässig mappen kann.
+async function refreshUsersFromCloud() {
+  const creds = getCloudCreds();
+  if (!creds) return;
+  try {
+    const r = await fetch(`${cloudDavBase(creds)}/lgc_users.json`,
+      { headers: { Authorization: cloudAuth(creds) }, cache: 'no-store' });
+    if (!r.ok) return;
+    const data = await r.json();
+    if (Array.isArray(data?.users)) {
+      localStorage.setItem('lgc_users', JSON.stringify(data.users));
+    }
+  } catch {}
+}
+
+// Mappt Display-Name (nutzer) auf userId (lowercase) für PIF-Dateinamen.
+// Nutzt zuerst lgc_users (Cloud-kanonisch), fällt sonst auf eine deterministische
+// Transformation zurück (lowercase + Umlautkonversion + Spaces→_).
+function nutzerToUserId(name) {
+  const n = String(name || '').trim();
+  if (!n) return '';
+  const u = loadKnownUsers().find(u => u?.name === n);
+  if (u?.id) return u.id;
+  return n.toLowerCase()
+    .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+    .replace(/\s+/g, '_');
 }
 function updateDatalist() {
   document.getElementById('known-persons-list').innerHTML =
@@ -281,6 +320,7 @@ async function openCloudPicker() {
     const res = await fetch(base, {
       method: 'PROPFIND',
       headers: { Authorization: auth, Depth: '1' },
+      cache: 'no-store',
     });
     if (res.status === 404) {
       showToast('Kein LifeguardClock-Ordner in der Cloud.\nBitte erst die Hauptapp synchronisieren.');
@@ -339,8 +379,9 @@ async function loadFromCloud(href) {
     : (creds.url.trim().replace(/\/$/, '') + (href.startsWith('/') ? href : '/' + href));
   try {
     const [r] = await Promise.all([
-      fetch(fileUrl, { headers: { Authorization: auth } }),
+      fetch(fileUrl, { headers: { Authorization: auth }, cache: 'no-store' }),
       refreshTypesFromCloud(),
+      refreshUsersFromCloud(),
     ]);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const json = await r.json();
@@ -350,6 +391,9 @@ async function loadFromCloud(href) {
     cloudFileUrl = fileUrl;
     cloudDirty   = false;
     history = []; histIdx = -1; editingId = null; filterPerson = null;
+    activeTab = 'table';
+    document.querySelectorAll('.tab-btn').forEach(b =>
+      b.classList.toggle('active', b.dataset.tab === 'table'));
     buildTypeMaps();
     populateTypSelect();
     pushHistory();
@@ -542,7 +586,7 @@ async function runMonthCleanupCloud() {
     const auth = cloudAuth(creds);
     await fetch(base, { method: 'MKCOL', headers: { Authorization: auth } }).catch(() => {});
 
-    const res = await fetch(base, { method: 'PROPFIND', headers: { Authorization: auth, Depth: '1' } });
+    const res = await fetch(base, { method: 'PROPFIND', headers: { Authorization: auth, Depth: '1' }, cache: 'no-store' });
     if (!res.ok) throw new Error(`PROPFIND HTTP ${res.status}`);
     const xml = await res.text();
     const pifHrefs = [...xml.matchAll(/<[^>]*:href[^>]*>([^<]+)<\/[^>]*:href>/g)]
@@ -555,7 +599,7 @@ async function runMonthCleanupCloud() {
     await Promise.all(pifHrefs.map(async href => {
       const url = IS_PROXY ? href : creds.url.trim().replace(/\/$/, '') + (href.startsWith('/') ? href : '/' + href);
       try {
-        const r = await fetch(url, { headers: { Authorization: auth } });
+        const r = await fetch(url, { headers: { Authorization: auth }, cache: 'no-store' });
         if (r.ok) pifMap[href] = await r.json();
       } catch {}
     }));
@@ -687,8 +731,11 @@ async function loadFile(file) {
     const isPIF = !!(json.version === 1 && json.userId && Array.isArray(json.entries));
     const rawLog = isPIF ? json.entries : (json.log || []);
     logData      = { ...json, log: normalizeLogEntries(rawLog) };
-    cloudFileUrl = null; cloudDirty = false; cloudIsPIF = false;
+    cloudFileUrl = null; cloudDirty = false; cloudIsPIF = isPIF;
     history = []; histIdx = -1; editingId = null; filterPerson = null;
+    activeTab = 'table';
+    document.querySelectorAll('.tab-btn').forEach(b =>
+      b.classList.toggle('active', b.dataset.tab === 'table'));
     buildTypeMaps();
     populateTypSelect();
     pushHistory();
@@ -701,8 +748,11 @@ function newFile() {
   const today = new Date().toISOString().slice(0,10);
   logData = { version: 2, exported: new Date().toISOString(),
               logicalDay: today, count: 0, log: [] };
-  cloudFileUrl = null; cloudDirty = false;
+  cloudFileUrl = null; cloudDirty = false; cloudIsPIF = false;
   history = []; histIdx = -1; editingId = null; filterPerson = null;
+  activeTab = 'table';
+  document.querySelectorAll('.tab-btn').forEach(b =>
+    b.classList.toggle('active', b.dataset.tab === 'table'));
   buildTypeMaps();
   populateTypSelect();
   pushHistory();
@@ -1013,9 +1063,10 @@ async function fetchAndValidate() {
     await Promise.all([
       fetch(base, { method: 'MKCOL', headers: { Authorization: auth } }).catch(() => {}),
       refreshTypesFromCloud(),
+      refreshUsersFromCloud(),
     ]);
     const res = await fetch(base, { method: 'PROPFIND',
-      headers: { Authorization: auth, Depth: '1' } });
+      headers: { Authorization: auth, Depth: '1' }, cache: 'no-store' });
     if (!res.ok) throw new Error(`PROPFIND HTTP ${res.status}`);
     const xml = await res.text();
 
@@ -1044,7 +1095,7 @@ async function fetchAndValidate() {
       const fileUrl = IS_PROXY
         ? href
         : (creds.url.trim().replace(/\/$/, '') + (href.startsWith('/') ? href : '/' + href));
-      const r = await fetch(fileUrl, { headers: { Authorization: auth } });
+      const r = await fetch(fileUrl, { headers: { Authorization: auth }, cache: 'no-store' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const data = await r.json();
       // Auto-Stops vor Normalisierung entfernen – normalizeLogEntries verwirft die auto-Flag
@@ -1291,6 +1342,28 @@ function _anwesenheitNeeded(nutzer, typ, vonIso, bisIso) {
 
 function addPair(nutzer, typ, vonIso, bisIso) {
   const durMs = new Date(bisIso) - new Date(vonIso);
+
+  // PIF-Modus: Einträge für eine andere Person direkt in deren PIF schreiben
+  const targetUserId = nutzerToUserId(nutzer);
+  if (cloudIsPIF && cloudFileUrl && logData?.userId && targetUserId && targetUserId !== logData.userId) {
+    const pairMonth = monthFromIso(vonIso);
+    const creds     = getCloudCreds();
+    if (pairMonth && creds) {
+      const addAnw = _anwesenheitNeeded(nutzer, typ, vonIso, bisIso);
+      const entries = [
+        { id: genId(), nutzer, typ, aktion: 'start', zeitstempel: vonIso },
+        { id: genId(), nutzer, typ, aktion: 'stop',  zeitstempel: bisIso, dauer_ms: durMs },
+      ];
+      if (addAnw) entries.push(
+        { id: genId(), nutzer, typ: 'anwesenheit', aktion: 'start', zeitstempel: vonIso },
+        { id: genId(), nutzer, typ: 'anwesenheit', aktion: 'stop',  zeitstempel: bisIso, dauer_ms: durMs }
+      );
+      _saveEntriesToCloudPif(targetUserId, pairMonth, entries, creds)
+        .catch(e => showToast(`Fehler für ${nutzer}: ` + e.message));
+      return;
+    }
+  }
+
   const addAnw = _anwesenheitNeeded(nutzer, typ, vonIso, bisIso);
 
   // Feature: Paar in richtigen Monats-PIF schreiben wenn Monat ≠ geladener File
@@ -1334,7 +1407,7 @@ async function _saveEntriesToCloudPif(userId, month, entries, creds) {
   const url  = `${base}/lgc_pif_${userId}_${month}.json`;
 
   let pif;
-  const r = await fetch(url, { headers: { Authorization: auth } });
+  const r = await fetch(url, { headers: { Authorization: auth }, cache: 'no-store' });
   if (r.ok) {
     pif = await r.json();
     if (!Array.isArray(pif.entries)) pif.entries = [];
@@ -1354,6 +1427,17 @@ async function _saveEntriesToCloudPif(userId, month, entries, creds) {
 }
 
 function addSingle(nutzer, typ, aktion, zeitstempel) {
+  // PIF-Modus: Einträge für eine andere Person direkt in deren PIF schreiben
+  const targetUserId = nutzerToUserId(nutzer);
+  if (cloudIsPIF && cloudFileUrl && logData?.userId && targetUserId && targetUserId !== logData.userId) {
+    const month = monthFromIso(zeitstempel);
+    const creds = getCloudCreds();
+    if (month && creds) {
+      _saveEntriesToCloudPif(targetUserId, month, [{ id: genId(), nutzer, typ, aktion, zeitstempel }], creds)
+        .catch(e => showToast(`Fehler für ${nutzer}: ` + e.message));
+      return;
+    }
+  }
   commit(() => {
     const entry = { id: genId(), nutzer, typ, aktion, zeitstempel };
     if (aktion === 'stop') {
@@ -1462,16 +1546,17 @@ function renderAll() {
     badge.className = 'v-badge warn';
   }
   // Panels
-  document.getElementById('panel-empty').hidden    = true;
-  document.getElementById('panel-table').hidden    = activeTab !== 'table';
-  document.getElementById('panel-timeline').hidden = activeTab !== 'timeline';
+  document.getElementById('panel-empty').hidden      = true;
+  document.getElementById('panel-table').hidden      = activeTab !== 'table';
+  document.getElementById('panel-timeline').hidden   = activeTab !== 'timeline';
+  document.getElementById('panel-validation').hidden = activeTab !== 'validation';
   // Person filter
   renderPersonFilter();
   // Datalist
   updateDatalist();
   // Content
-  if (activeTab === 'table')    renderTable(issues);
-  else                          renderTimeline();
+  if      (activeTab === 'table')    renderTable(issues);
+  else if (activeTab === 'timeline') renderTimeline();
 }
 
 function renderPersonFilter() {

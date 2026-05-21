@@ -1,72 +1,95 @@
-# Release Notes – LifeguardClock v1.1.5
+# Release Notes – LifeguardClock v1.2.0
 
-## Kurzstempel-Cleanup: Schwellwert auf 15 Minuten angehoben
+## Multi-Person-Editor: PIF-Routing & Browser-Cache-Fix
 
 ---
 
 ## Überblick
 
-Dieses Release korrigiert mehrere Logik-Fehler rund um Stempel-Sortierung, PIF-Synchronisation
-und den automatischen Kurzstempel-Cleanup. Der wichtigste Verhaltensunterschied zu v1.1.4:
-Stempel-Paare gelten erst ab 15 Minuten Dauer als gültig (vorher: 2 Minuten).
+Dieses Release behebt zwei kritische Fehler, die in Kombination dazu führten, dass
+Mehrpersonen-Stempel im Editor entweder in der falschen PIF-Datei landeten oder
+gar nicht angezeigt wurden, weil der Browser veraltete (oft leere) Cloud-Antworten
+aus dem HTTP-Cache lieferte.
+
+Zusätzlich wurde die Editor-Mappinglogik zwischen Display-Namen
+(`Martin Kammler`) und PIF-User-IDs (`martin_kammler`) auf die kanonische
+`lgc_users.json` umgestellt.
 
 ---
 
 ## Änderungen im Detail
 
-### Kurzstempel-Schwellwert: 2 min → 15 min
+### Multi-Person-Stempelung schreibt jetzt in die richtige PIF-Datei
 
-Stempel-Paare unter 15 Minuten Dauer werden beim manuellen Cleanup (Editor-Button „Monate"
-bzw. „Alle prüfen") entfernt. Exakt 15-minütige Dienste bleiben jetzt erhalten (Vergleich
-ist exklusiv: `< 15 min` wird entfernt, `≥ 15 min` bleibt).
+Im Editor (`editor-app.js`) gilt: Wenn man im Add-Modal eine andere Person als die
+geladene anhakt, geht der Eintrag direkt in **deren** PIF-Datei. Vorher landete
+durch einen User-ID-Mismatch jeder Eintrag in einer separaten Datei mit
+Display-Name im Pfad (z. B. `lgc_pif_Martin Kammler_2026-05.json`).
 
-Umbenennung intern: `PHANTOM_PAIR_MS` → `MIN_PAIR_DURATION_MS`.
-Meldungen in Editor und App: „Phantom-Eintrag" → „Kurzstempel-Eintrag".
+Die Helfer-Funktion `nutzerToUserId(name)` mapped jetzt zuverlässig:
+- 1. Versuch: `localStorage.lgc_users` (synchronisiert mit `lgc_users.json` in der Cloud)
+- 2. Versuch: `CONFIG.defaultUsers`
+- Fallback: deterministische Transformation `lowercase + Umlautkonversion + Spaces→_`
 
-### Kein automatischer Kurzstempel-Cleanup mehr beim Cloud-Sync
+`addPair` und `addSingle` vergleichen jetzt `nutzerToUserId(nutzer)` mit
+`logData.userId` — also dieselbe Format-Ebene.
 
-`pushUserPif` und `mergeUserEntries` entfernen Kurzpaare **nicht** mehr automatisch.
-Der Cleanup ist damit ausschließlich manuell über den Editor auslösbar. Damit wird
-vermieden, dass legitime kurze Dienste beim nächsten Sync unerwartet verschwinden.
+### Kein veralteter Cache mehr für Cloud-Daten
 
-### Sortierung nach Zeitstempel (Bugfix)
+Alle GET- und PROPFIND-Aufrufe gegen Nextcloud nutzen jetzt `cache: 'no-store'`.
+Damit liefert der Browser nie wieder eine eingefrorene alte Version einer
+PIF-Datei. Vorher konnte das Dashboard, der Editor oder die Admin-Bereinigung
+Daten anzeigen, die nicht mehr dem Server entsprachen — und sie dann beim
+Speichern überschreiben.
 
-`compareLogEntries` sortiert jetzt primär nach `zeitstempel`, sekundär nach `id`.
-Bisher war die Reihenfolge id-zuerst, was bei nachträglich erstellten früheren Einträgen
-(z. B. aus Cloud-Importen) zu falschen State-Berechnungen führte.
+Betroffen waren:
+- `editor-app.js` (6 GETs)
+- `dashboard-app.js` (PROPFIND + PIF-GET)
+- `admin-app.js` (Typen, Events, Config, Users, PIF-Cleanup; 11 GETs/PROPFINDs)
+- `lifeguardclock.js` (PIF-Sync und lgc_users.json; 3 GETs)
 
-`rebuildStateFromLog` sortiert Einträge vor der Auswertung — der zuletzt **zeitlich**
-aktive Eintrag bestimmt den Status, nicht der mit der höchsten ID.
+### Editor-Tab-Logik beim Datei-Laden
 
-### pushUserPif: monatsgenaue Synchronisation (Bugfix)
+Nach „Alle prüfen" stand der Editor auf dem Validation-Tab. Das nächste geladene
+PIF wurde dann zwar in den Speicher geladen, aber das Validation-Panel blieb
+sichtbar — der Anwender sah „keine Einträge" im falschen Panel. Jetzt:
+- `renderAll()` versteckt das Validation-Panel im Tabellen-/Timeline-Modus
+- `loadFromCloud` / `loadFile` / `newFile` setzen `activeTab` zurück auf `table`
+  und markieren den Tab-Button aktiv
 
-`pushUserPif` nimmt jetzt einen `month`-Parameter an. `addEntry` übergibt den Monat
-aus dem `targetLogKey`, damit nachträglich in einen früheren Monat geschriebene Einträge
-in den richtigen PIF-Monat (`lgc_pif_<userId>_YYYY-MM.json`) synchronisiert werden.
+Außerdem erkennt `loadFile` PIF-Dateien jetzt auch beim Drag-and-Drop korrekt.
 
-Rückgabewert: `true` (Erfolg) oder `false` (Fehler). Fehler erscheinen in der
-Cloud-Fehleranzeige der App.
+### Editor kennt jetzt alle Personen aus `lgc_users.json`
 
-### logStartDate in Geräte-Config-Export
+`getKnownPersons()` zieht die Personenliste über `loadKnownUsers()` — bevorzugt
+aus `localStorage.lgc_users`. Damit erscheinen im Add-Modal alle in der Cloud
+registrierten Personen, nicht nur die in `config.js` deklarierten.
+`refreshUsersFromCloud()` aktualisiert den lokalen Cache automatisch beim
+Datei-Laden und bei „Alle prüfen".
 
-Das Feld `logStartDate` wird jetzt beim Geräte-Config-Export (`pushConfigToCloud`)
-mitübertragen und über `lgc_config_<deviceId>.json` auf alle Geräte verteilt.
+### Dashboard-Kalender ohne Leertage am Monatsanfang
 
-### Shutdown-Feedback verbessert
+`cal-spacer` (graue Lücken für Wochentage vor dem Monatsersten) wurde aus
+`dashboard.html` und `dashboard-app.js` entfernt — der Monatskalender beginnt
+jetzt direkt mit Tag 1.
 
-Bei `safeShutdown` zeigt die App `⚠ Lokal gespeichert - Cloud-Sync teilweise fehlgeschlagen`,
-wenn mindestens ein PIF-Push fehlschlägt.
+---
+
+## Tests
+
+- **Suite 18** (`addPair PIF-Routing`): 7 Tests. Realistisches Szenario mit
+  lowercase userId und Display-Name nutzer. Verifiziert auch den
+  Transformations-Fallback (`Bärbel Pößler` → `baerbel_poessler`).
+- **Suite 19** (`addSingle PIF-Routing`): 5 Tests, analog.
+- Setup nutzt jetzt `localStorage.lgc_users` (kanonisch) statt `CONFIG.defaultUsers`.
 
 ---
 
 ## Service Worker
 
-Cache-Version: **`lgc-shell-v24`** — alle installierten PWAs laden beim nächsten Start
-die neue Version automatisch herunter.
+- `CACHE_NAME` auf `lgc-shell-v25` erhöht — alle PWA-Clients laden beim nächsten
+  Start die neue Version automatisch.
 
----
+## Version
 
-## Migration / Update
-
-Keine Konfigurationsänderungen notwendig. Der neue 15-min-Schwellwert gilt erst beim
-nächsten manuellen Cleanup über den Editor.
+- `APP_VERSION = '1.2.0'`
