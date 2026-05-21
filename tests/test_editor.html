@@ -21,8 +21,13 @@
 <div id="output"></div>
 <div id="summary"></div>
 <input id="inp-logical-day" type="hidden">
+<div id="add-persons-list"></div>
 
 <script>
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
 // ─── Test-Harness ─────────────────────────────────────────────────────────────
 let _suites = [], _cur = null, _total = 0, _passed = 0;
 function suite(name) { _cur = { name, tests: [] }; _suites.push(_cur); }
@@ -173,6 +178,8 @@ function getKnownPersons() {
   logData?.log?.forEach(e => e.nutzer && names.add(e.nutzer));
   return [...names].sort();
 }
+
+function populatePersonsList() {} // stub – wird in Task 2 ersetzt
 
 // ─── Test-Hilfsfunktionen ─────────────────────────────────────────────────────
 function initLogData(log = []) {
@@ -962,6 +969,69 @@ validationPifCache[PIF_URL2] = { version: 1, entries: [{ ...sp2, pifHref: PIF_UR
 applyDeleteFix({ entries: [sp1, { ...sp2, pifHref: PIF_URL2 }] });
 eq('applyDeleteFix über 2 PIFs: PIF1 leer', 0, validationPifCache[PIF_URL].entries.length);
 eq('applyDeleteFix über 2 PIFs: PIF2 leer', 0, validationPifCache[PIF_URL2].entries.length);
+
+// ─── Suite 16 – populatePersonsList ──────────────────────────────────────────
+suite('Suite 16 – populatePersonsList');
+
+// 16-1: kein Filter → alle Checkboxen abgehakt
+(() => {
+  filterPerson = null;
+  initLogData([
+    makeEntry(1, 'Anna', 'anwesenheit', 'start', TS08),
+    makeEntry(2, 'Ben',  'anwesenheit', 'start', TS08),
+  ]);
+  populatePersonsList();
+  const boxes = [...document.querySelectorAll('#add-persons-list input[type=checkbox]')];
+  eq('16-1: kein Filter → 2 Checkboxen', 2, boxes.length);
+  ok('16-1: Anna nicht angehakt', !boxes[0].checked);
+  ok('16-1: Ben nicht angehakt',  !boxes[1].checked);
+})();
+
+// 16-2: Filter = 'Anna' → Anna angehakt, Ben nicht
+(() => {
+  filterPerson = 'Anna';
+  initLogData([
+    makeEntry(1, 'Anna', 'anwesenheit', 'start', TS08),
+    makeEntry(2, 'Ben',  'anwesenheit', 'start', TS08),
+  ]);
+  populatePersonsList();
+  const boxes = [...document.querySelectorAll('#add-persons-list input[type=checkbox]')];
+  eq('16-2: Filter Anna → 2 Checkboxen', 2, boxes.length);
+  ok('16-2: Anna angehakt',      boxes[0].checked);
+  ok('16-2: Ben nicht angehakt', !boxes[1].checked);
+  filterPerson = null;
+})();
+
+// 16-3: leerer Log → kein Checkbox-Element
+(() => {
+  filterPerson = null;
+  initLogData([]);
+  populatePersonsList();
+  const boxes = document.querySelectorAll('#add-persons-list input[type=checkbox]');
+  eq('16-3: leerer Log → 0 Checkboxen', 0, boxes.length);
+})();
+
+// 16-4: value-Attribut entspricht Personenname
+(() => {
+  filterPerson = null;
+  initLogData([makeEntry(1, 'Clara', 'anwesenheit', 'start', TS08)]);
+  populatePersonsList();
+  const box = document.querySelector('#add-persons-list input[type=checkbox]');
+  eq('16-4: Checkbox value = Personenname', 'Clara', box?.value);
+})();
+
+// 16-5: Namen alphabetisch sortiert
+(() => {
+  filterPerson = null;
+  initLogData([
+    makeEntry(1, 'Zara',  'anwesenheit', 'start', TS08),
+    makeEntry(2, 'Aaron', 'anwesenheit', 'start', TS08),
+  ]);
+  populatePersonsList();
+  const boxes = [...document.querySelectorAll('#add-persons-list input[type=checkbox]')];
+  eq('16-5: erster Name alphabetisch = Aaron', 'Aaron', boxes[0]?.value);
+  eq('16-5: zweiter Name alphabetisch = Zara',  'Zara',  boxes[1]?.value);
+})();
 
 render();
 </script>
