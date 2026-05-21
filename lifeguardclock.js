@@ -156,7 +156,7 @@ function getDeviceId() {
   return id;
 }
 const DEVICE_ID   = getDeviceId();
-const APP_VERSION = '1.2.3';
+const APP_VERSION = '1.2.4';
 
 /* ── Proxy-Erkennung (admin-server.py auf localhost) ─────────
    Wenn die App über den lokalen Python-Proxy läuft, werden alle
@@ -2320,16 +2320,18 @@ function computeHours() {
   return result;
 }
 
-// Computes completed-pair totals for one user from a flat array of PIF entries.
+// Computes completed-pair totals from a flat array of PIF entries.
+// The PIF file URL already scopes entries to one user (via userId), so this
+// function trusts the input and does not re-filter by user name.
 // Orphan starts (no matching stop) are ignored – live elapsed is added separately.
-function computeHoursFromPIFs(entries, userName) {
+function computeHoursFromPIFs(entries) {
   const result = {};
   const open   = {};
   [...entries]
-    .filter(e => e.nutzer === userName)
     .sort((a, b) => new Date(a.zeitstempel) - new Date(b.zeitstempel))
     .forEach(e => {
       const k = e.typ;
+      if (!k) return;
       if (!result[k]) result[k] = { totalMs: 0 };
       if (e.aktion === 'start') {
         open[k] = new Date(e.zeitstempel).getTime();
@@ -3504,7 +3506,7 @@ async function showMyHours() {
   let fromCloud = false;
   try {
     const entries = await loadYearlyHoursFromCloud();
-    mine = computeHoursFromPIFs(entries, currentUser.name);
+    mine = computeHoursFromPIFs(entries);
     fromCloud = true;
   } catch (e) {
     mine = computeHours()[currentUser.name] || {};

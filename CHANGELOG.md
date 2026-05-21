@@ -4,6 +4,24 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.2.4] – 2026-05-21
+
+### Behoben
+
+- **„Meine Stunden" zeigte 0,0h obwohl Cloud-Daten vorhanden waren** (`lifeguardclock.js`):
+  `computeHoursFromPIFs` filterte die PIF-Einträge zusätzlich nach `nutzer === currentUser.name`.
+  Da die PIF-Datei über `lgc_pif_<userId>_<month>.json` bereits anhand der userId per User
+  abgegrenzt ist, war dieser Namensfilter redundant. Bei jeder Abweichung (Umlauten,
+  Whitespace, nachträgliche Umbenennung) wurden alle Einträge weggefiltert und es wurden
+  durchgängig 0,0h angezeigt. Filter entfernt — die URL-basierte userId-Zuordnung reicht.
+
+### Version
+
+- `APP_VERSION` auf `'1.2.4'` gesetzt.
+- `CACHE_NAME` auf `lgc-shell-v29` erhöht.
+
+---
+
 ## [1.2.3] – 2026-05-21
 
 ### Neu
