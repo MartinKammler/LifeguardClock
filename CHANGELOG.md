@@ -4,6 +4,26 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.2.3] – 2026-05-21
+
+### Neu
+
+- **„Meine Stunden" zeigt kumulierte Jahresdaten aus der Cloud** (`lifeguardclock.js`):
+  Die Stunden-Übersicht liest jetzt alle monatlichen PIF-Dateien des laufenden Kalenderjahres
+  (Jan–aktueller Monat) aus der Cloud statt nur das lokale Log des aktuellen Monats. Damit
+  werden Stempel von anderen Geräten korrekt erfasst.
+  Das Overlay öffnet sofort mit Lade-Spinner; die Cloud-Daten werden asynchron nachgeladen.
+  Laufende offene Sessions werden weiterhin live angezeigt (⏱ ●).
+  Bei Netzwerkfehler oder fehlender Cloud-Konfiguration: Fallback auf lokale Daten mit Toast.
+  Neue interne Funktionen: `computeHoursFromPIFs`, `loadYearlyHoursFromCloud`.
+
+### Version
+
+- `APP_VERSION` auf `'1.2.3'` gesetzt.
+- `CACHE_NAME` auf `lgc-shell-v28` erhöht.
+
+---
+
 ## [1.2.2] – 2026-05-21
 
 ### Behoben
