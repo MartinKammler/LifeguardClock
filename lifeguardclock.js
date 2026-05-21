@@ -2320,6 +2320,27 @@ function computeHours() {
   return result;
 }
 
+// Computes completed-pair totals for one user from a flat array of PIF entries.
+// Orphan starts (no matching stop) are ignored – live elapsed is added separately.
+function computeHoursFromPIFs(entries, userName) {
+  const result = {};
+  const open   = {};
+  [...entries]
+    .filter(e => e.nutzer === userName)
+    .sort((a, b) => new Date(a.zeitstempel) - new Date(b.zeitstempel))
+    .forEach(e => {
+      const k = e.typ;
+      if (!result[k]) result[k] = { totalMs: 0 };
+      if (e.aktion === 'start') {
+        open[k] = new Date(e.zeitstempel).getTime();
+      } else if (e.aktion === 'stop' && open[k] != null) {
+        result[k].totalMs += new Date(e.zeitstempel).getTime() - open[k];
+        delete open[k];
+      }
+    });
+  return result;
+}
+
 function fmtDurationMs(ms) {
   const s = Math.floor(ms / 1000);
   const h = Math.floor(s / 3600);

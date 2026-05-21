@@ -3241,6 +3241,98 @@ await test('zwei Nutzer: kurzes Paar nur beim richtigen Nutzer entfernt', () => 
   assert(result.every(e => e.nutzer === 'Max'), 'verbleibende Einträge gehören Max');
 });
 
+/* ── computeHoursFromPIFs – 1:1 aus lifeguardclock.js ──────── */
+function computeHoursFromPIFs(entries, userName) {
+  const result = {};
+  const open   = {};
+  [...entries]
+    .filter(e => e.nutzer === userName)
+    .sort((a, b) => new Date(a.zeitstempel) - new Date(b.zeitstempel))
+    .forEach(e => {
+      const k = e.typ;
+      if (!result[k]) result[k] = { totalMs: 0 };
+      if (e.aktion === 'start') {
+        open[k] = new Date(e.zeitstempel).getTime();
+      } else if (e.aktion === 'stop' && open[k] != null) {
+        result[k].totalMs += new Date(e.zeitstempel).getTime() - open[k];
+        delete open[k];
+      }
+    });
+  return result;
+}
+
+suite('computeHoursFromPIFs');
+
+await test('leeres Array → leeres Objekt', () => {
+  assertEqual(Object.keys(computeHoursFromPIFs([], 'Max')).length, 0);
+});
+
+await test('ein vollständiges Paar → korrekte Dauer', () => {
+  const entries = [
+    { nutzer: 'Max', typ: 'wachdienst', aktion: 'start', zeitstempel: '2026-05-01T08:00:00.000Z' },
+    { nutzer: 'Max', typ: 'wachdienst', aktion: 'stop',  zeitstempel: '2026-05-01T10:00:00.000Z' },
+  ];
+  const r = computeHoursFromPIFs(entries, 'Max');
+  assertEqual(r['wachdienst'].totalMs, 2 * 3600000, 'erwartet 2h in ms');
+});
+
+await test('zwei Paare gleicher Typ → addiert', () => {
+  const entries = [
+    { nutzer: 'Max', typ: 'wachdienst', aktion: 'start', zeitstempel: '2026-05-01T08:00:00.000Z' },
+    { nutzer: 'Max', typ: 'wachdienst', aktion: 'stop',  zeitstempel: '2026-05-01T10:00:00.000Z' },
+    { nutzer: 'Max', typ: 'wachdienst', aktion: 'start', zeitstempel: '2026-05-02T09:00:00.000Z' },
+    { nutzer: 'Max', typ: 'wachdienst', aktion: 'stop',  zeitstempel: '2026-05-02T11:30:00.000Z' },
+  ];
+  const r = computeHoursFromPIFs(entries, 'Max');
+  assertEqual(r['wachdienst'].totalMs, 4.5 * 3600000, 'erwartet 4,5h');
+});
+
+await test('verwaister Start (kein Stop) → 0ms', () => {
+  const entries = [
+    { nutzer: 'Max', typ: 'wachdienst', aktion: 'start', zeitstempel: '2026-05-01T08:00:00.000Z' },
+  ];
+  const r = computeHoursFromPIFs(entries, 'Max');
+  assertEqual(r['wachdienst']?.totalMs ?? 0, 0, 'verwaister Start zählt 0ms');
+});
+
+await test('verwaiser Stop (kein Start) → ignoriert', () => {
+  const entries = [
+    { nutzer: 'Max', typ: 'wachdienst', aktion: 'stop', zeitstempel: '2026-05-01T10:00:00.000Z' },
+  ];
+  const r = computeHoursFromPIFs(entries, 'Max');
+  assertEqual(r['wachdienst']?.totalMs ?? 0, 0);
+});
+
+await test('anderer Nutzer wird ignoriert', () => {
+  const entries = [
+    { nutzer: 'Anna', typ: 'wachdienst', aktion: 'start', zeitstempel: '2026-05-01T08:00:00.000Z' },
+    { nutzer: 'Anna', typ: 'wachdienst', aktion: 'stop',  zeitstempel: '2026-05-01T10:00:00.000Z' },
+  ];
+  const r = computeHoursFromPIFs(entries, 'Max');
+  assertEqual(Object.keys(r).length, 0, 'fremde Einträge ignoriert');
+});
+
+await test('zwei Typen unabhängig summiert', () => {
+  const entries = [
+    { nutzer: 'Max', typ: 'wachdienst',  aktion: 'start', zeitstempel: '2026-05-01T08:00:00.000Z' },
+    { nutzer: 'Max', typ: 'wachdienst',  aktion: 'stop',  zeitstempel: '2026-05-01T09:00:00.000Z' },
+    { nutzer: 'Max', typ: 'anwesenheit', aktion: 'start', zeitstempel: '2026-05-01T10:00:00.000Z' },
+    { nutzer: 'Max', typ: 'anwesenheit', aktion: 'stop',  zeitstempel: '2026-05-01T10:30:00.000Z' },
+  ];
+  const r = computeHoursFromPIFs(entries, 'Max');
+  assertEqual(r['wachdienst'].totalMs,  1 * 3600000, 'wachdienst: 1h');
+  assertEqual(r['anwesenheit'].totalMs, 0.5 * 3600000, 'anwesenheit: 30min');
+});
+
+await test('Einträge nicht in Zeitreihenfolge → trotzdem korrekt', () => {
+  const entries = [
+    { nutzer: 'Max', typ: 'wachdienst', aktion: 'stop',  zeitstempel: '2026-05-01T10:00:00.000Z' },
+    { nutzer: 'Max', typ: 'wachdienst', aktion: 'start', zeitstempel: '2026-05-01T08:00:00.000Z' },
+  ];
+  const r = computeHoursFromPIFs(entries, 'Max');
+  assertEqual(r['wachdienst'].totalMs, 2 * 3600000, 'korrekt auch bei falscher Reihenfolge');
+});
+
 /* ══════════════════════════════════════════════════════════════
    Auswertung
 ══════════════════════════════════════════════════════════════ */
