@@ -179,7 +179,17 @@ function getKnownPersons() {
   return [...names].sort();
 }
 
-function populatePersonsList() {} // stub – wird in Task 2 ersetzt
+function populatePersonsList() {
+  const persons = getKnownPersons();
+  const container = document.getElementById('add-persons-list');
+  container.innerHTML = persons.map(name => {
+    const checked = filterPerson === name ? ' checked' : '';
+    return `<label style="display:flex;gap:8px;align-items:center;cursor:pointer;font-size:13px">
+      <input type="checkbox" value="${escHtml(name)}"${checked}>
+      ${escHtml(name)}
+    </label>`;
+  }).join('');
+}
 
 // ─── Test-Hilfsfunktionen ─────────────────────────────────────────────────────
 function initLogData(log = []) {

@@ -205,6 +205,18 @@ function updateDatalist() {
     getKnownPersons().map(n => `<option value="${n.replace(/"/g,'&quot;')}">`).join('');
 }
 
+function populatePersonsList() {
+  const persons = getKnownPersons();
+  const container = document.getElementById('add-persons-list');
+  container.innerHTML = persons.map(name => {
+    const checked = filterPerson === name ? ' checked' : '';
+    return `<label style="display:flex;gap:8px;align-items:center;cursor:pointer;font-size:13px">
+      <input type="checkbox" value="${escHtml(name)}"${checked}>
+      ${escHtml(name)}
+    </label>`;
+  }).join('');
+}
+
 // ─── Cloud: Credentials & Helpers ────────────────────────────────────────────
 const IS_PROXY = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
 
