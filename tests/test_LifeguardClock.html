@@ -3295,7 +3295,7 @@ await test('verwaister Start (kein Stop) → 0ms', () => {
   assertEqual(r['wachdienst']?.totalMs ?? 0, 0, 'verwaister Start zählt 0ms');
 });
 
-await test('verwaiser Stop (kein Start) → ignoriert', () => {
+await test('verwaister Stop (kein Start) → ignoriert', () => {
   const entries = [
     { nutzer: 'Max', typ: 'wachdienst', aktion: 'stop', zeitstempel: '2026-05-01T10:00:00.000Z' },
   ];
