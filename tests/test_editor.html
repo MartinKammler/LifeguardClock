@@ -1043,6 +1043,56 @@ suite('Suite 16 – populatePersonsList');
   eq('16-5: zweiter Name alphabetisch = Zara',  'Zara',  boxes[1]?.value);
 })();
 
+// ─── Suite 17 – Multi-Person addPair Regression ───────────────────────────────
+suite('Suite 17 – Multi-Person addPair');
+
+// 17-1: addPair für 3 Personen → 6 Einträge
+(() => {
+  initLogData([]);
+  for (const nutzer of ['Anna', 'Ben', 'Clara'])
+    addPair(nutzer, 'anwesenheit', TS08, TS12);
+  eq('17-1: 3 Personen → 6 Einträge', 6, logData.log.length);
+})();
+
+// 17-2: alle Personen im Log vorhanden
+(() => {
+  initLogData([]);
+  for (const nutzer of ['Anna', 'Ben', 'Clara'])
+    addPair(nutzer, 'anwesenheit', TS08, TS12);
+  const nutzerSet = new Set(logData.log.map(e => e.nutzer));
+  ok('17-2: Anna im Log',  nutzerSet.has('Anna'));
+  ok('17-2: Ben im Log',   nutzerSet.has('Ben'));
+  ok('17-2: Clara im Log', nutzerSet.has('Clara'));
+})();
+
+// 17-3: keine Validierungsfehler nach Multi-addPair
+(() => {
+  initLogData([]);
+  for (const nutzer of ['Anna', 'Ben'])
+    addPair(nutzer, 'anwesenheit', TS08, TS12);
+  const issues = validatePairs(logData.log);
+  eq('17-3: alle Paare vollständig', 0, issues.size);
+})();
+
+// 17-4: dauer_ms korrekt berechnet pro Person
+(() => {
+  initLogData([]);
+  addPair('Anna', 'anwesenheit', TS08, TS12);
+  addPair('Ben',  'anwesenheit', TS08, TS12);
+  const stops = logData.log.filter(e => e.aktion === 'stop');
+  ok('17-4: Anna dauer_ms = H4', stops.find(e => e.nutzer === 'Anna')?.dauer_ms === H4);
+  ok('17-4: Ben dauer_ms = H4',  stops.find(e => e.nutzer === 'Ben')?.dauer_ms  === H4);
+})();
+
+// 17-5: jede Person hat eigenen Undo-Schritt (histIdx wächst um Anzahl Personen)
+(() => {
+  initLogData([]);
+  const idxBefore = histIdx;
+  for (const nutzer of ['Anna', 'Ben', 'Clara'])
+    addPair(nutzer, 'anwesenheit', TS08, TS12);
+  eq('17-5: histIdx += 3 (3 Undo-Schritte)', idxBefore + 3, histIdx);
+})();
+
 render();
 </script>
 </body>
