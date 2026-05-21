@@ -3473,7 +3473,7 @@ async function loadYearlyHoursFromCloud() {
   const curMonth = new Date().getMonth() + 1;
   const userId   = currentUser.id;
   const base     = cloudDavBase(cfg);
-  const hdrs     = cloudHeaders(cfg, { cache: 'no-store' });
+  const hdrs     = cloudHeaders(cfg);
   const months   = [];
   for (let m = 1; m <= curMonth; m++) months.push(`${year}-${pad(m)}`);
   let reachedCloud = false;
