@@ -1107,27 +1107,6 @@ async function fetchAndValidate() {
     const failed = results.filter(r => r.status === 'rejected').length;
     if (failed > 0) showToast(`${failed} Datei(en) konnten nicht geladen werden.`);
 
-    // Auto-Cleanup: Kurzpaare (< 15 min) und Orphan-Stops aus PIFs entfernen und speichern
-    const autoCleanedHrefs = {};
-    let autoRemovedCount = 0;
-    for (const [href, pif] of Object.entries(validationPifCache)) {
-      const orig = pif.entries;
-      let cleaned = removeShortPairs(orig, MIN_PAIR_DURATION_MS);
-      cleaned = removeOrphanStops(cleaned);
-      if (cleaned.length !== orig.length) {
-        autoRemovedCount += orig.length - cleaned.length;
-        validationPifCache[href] = { ...pif, entries: cleaned };
-        autoCleanedHrefs[href] = validationPifCache[href];
-      }
-    }
-    if (Object.keys(autoCleanedHrefs).length > 0) {
-      const hdrs = { Authorization: auth, 'Content-Type': 'application/json' };
-      await Promise.allSettled(Object.entries(autoCleanedHrefs).map(([href, pif]) =>
-        fetch(href, { method: 'PUT', headers: hdrs, body: JSON.stringify(buildPifOutput(pif), null, 2) })
-      ));
-      showToast(`${autoRemovedCount} Kurzstempel-Eintrag${autoRemovedCount !== 1 ? 'e' : ''} automatisch entfernt ✓`);
-    }
-
     const enrichedEntries = [];
     for (const [href, pif] of Object.entries(validationPifCache)) {
       for (const e of pif.entries) enrichedEntries.push({ ...e, pifHref: href });
@@ -1359,6 +1338,7 @@ function addPair(nutzer, typ, vonIso, bisIso) {
         { id: genId(), nutzer, typ: 'anwesenheit', aktion: 'stop',  zeitstempel: bisIso, dauer_ms: durMs }
       );
       _saveEntriesToCloudPif(targetUserId, pairMonth, entries, creds)
+        .then(() => showToast(`Paar für ${nutzer} in ${pairMonth}-PIF gespeichert${addAnw ? ' (+ Anwesenheit)' : ''}`))
         .catch(e => showToast(`Fehler für ${nutzer}: ` + e.message));
       return;
     }
@@ -1434,6 +1414,7 @@ function addSingle(nutzer, typ, aktion, zeitstempel) {
     const creds = getCloudCreds();
     if (month && creds) {
       _saveEntriesToCloudPif(targetUserId, month, [{ id: genId(), nutzer, typ, aktion, zeitstempel }], creds)
+        .then(() => showToast(`Eintrag für ${nutzer} in ${month}-PIF gespeichert`))
         .catch(e => showToast(`Fehler für ${nutzer}: ` + e.message));
       return;
     }

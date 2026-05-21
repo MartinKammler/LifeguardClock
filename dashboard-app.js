@@ -766,6 +766,18 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       btn.disabled = true;
       btn.textContent = '⏳ Lade…';
       try {
+        // Typ-Konfiguration frisch aus der Cloud laden (aktualisiert Labels und Farben)
+        try {
+          const tr = await fetch(`${base}/lgc_types.json`, { headers: { Authorization: auth }, cache: 'no-store' });
+          if (tr.ok) {
+            const td = await tr.json();
+            if (Array.isArray(td?.types) && td.types.length > 0) {
+              for (const k of Object.keys(CFG_TYPE_MAP)) delete CFG_TYPE_MAP[k];
+              _buildCfgMap(td.types.filter(t => !t.disabled));
+              localStorage.setItem('lgc_type_config', JSON.stringify(td.types));
+            }
+          }
+        } catch {}
         // Ordner anlegen falls noch nicht vorhanden (idempotent)
         await fetch(base, { method: 'MKCOL', headers: { Authorization: auth } }).catch(() => {});
         const res = await fetch(base, {

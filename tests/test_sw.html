@@ -42,9 +42,12 @@ function escHtml(s) {
    SW-Logik extrahiert (ohne Service Worker Globals)
    ══════════════════════════════════════════════════════════════ */
 
-const CACHE_NAME = 'lgc-shell-v25';
+const CACHE_NAME = 'lgc-shell-v26';
 const APP_SHELL = [
   './LifeguardClock.html',
+  './admin.html',
+  './dashboard.html',
+  './editor.html',
   './manifest.json',
   './Logo.png',
   './jsqr.min.js',
@@ -145,8 +148,8 @@ await test('Logo.png → cache-first', () => {
 });
 
 await test('unbekannte Ressource → network-first (default)', () => {
-  assertEqual(classifyRequest('https://example.com/dashboard.html'), 'network-first');
   assertEqual(classifyRequest('https://example.com/other.js'), 'network-first');
+  assertEqual(classifyRequest('https://example.com/unknown.html'), 'network-first');
 });
 
 await test('lifeguardclock.js → cache-first (in APP_SHELL)', () => {
@@ -161,8 +164,10 @@ await test('qrcode.min.js → cache-first (in APP_SHELL)', () => {
   assertEqual(classifyRequest('https://example.com/qrcode.min.js'), 'cache-first');
 });
 
-await test('admin.html → network-first (nicht in APP_SHELL)', () => {
-  assertEqual(classifyRequest('https://example.com/admin.html'), 'network-first');
+await test('admin.html, dashboard.html, editor.html → cache-first (in APP_SHELL)', () => {
+  assertEqual(classifyRequest('https://example.com/admin.html'), 'cache-first');
+  assertEqual(classifyRequest('https://example.com/dashboard.html'), 'cache-first');
+  assertEqual(classifyRequest('https://example.com/editor.html'), 'cache-first');
 });
 
 /* ── Suite 3: APP_SHELL Pfad-Matching ─────────────────────────── */

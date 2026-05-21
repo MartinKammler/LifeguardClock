@@ -4,6 +4,38 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.2.1] – 2026-05-21
+
+### Behoben
+
+- **„Alle prüfen" schreibt nicht mehr automatisch in die Cloud** (`editor-app.js`):
+  Der automatische Cleanup-Schritt (Entfernen von Kurzpaaren < 15 min und Orphan-Stops)
+  vor dem Anzeigen der Validation-Cards wurde entfernt. `short-pair`- und `orphan-stop`-Einträge
+  erscheinen jetzt als normale Validation-Cards — der User entscheidet pro Eintrag, ob er
+  gelöscht oder korrigiert wird. Verhindert unbeabsichtigte Datenverluste.
+
+- **Success-Toast bei Mehrpersonen-Stempelung** (`editor-app.js`): Wenn `addPair` oder
+  `addSingle` einen Eintrag in eine fremde PIF-Datei schreibt, erscheint jetzt eine
+  Bestätigungsmeldung (`"Paar für … in …-PIF gespeichert"`). Vorher gab es nur eine
+  Fehlermeldung — bei Erfolg blieb das Feedback aus.
+
+### Geändert
+
+- **Dashboard lädt Typ-Konfiguration frisch aus der Cloud** (`dashboard-app.js`):
+  `_doCloudLoad` holt `lgc_types.json` direkt beim Cloud-Laden und baut `CFG_TYPE_MAP` neu
+  auf. Vorher wurde nur `localStorage.lgc_type_config` (gesetzt von LifeguardClock.html)
+  verwendet — auf Geräten ohne gestartete Hauptapp fehlten Labels und Farben.
+
+- **Service Worker cached jetzt alle App-HTML-Dateien** (`sw.js`):
+  `admin.html`, `dashboard.html` und `editor.html` wurden in `APP_SHELL` aufgenommen —
+  alle vier HTML-Seiten sind nun offline verfügbar. `CACHE_NAME` auf `lgc-shell-v26` erhöht.
+
+### Version
+
+- `APP_VERSION` auf `'1.2.1'` gesetzt.
+
+---
+
 ## [1.2.0] – 2026-05-21
 
 ### Behoben

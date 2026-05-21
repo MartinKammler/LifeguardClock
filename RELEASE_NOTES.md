@@ -1,95 +1,64 @@
-# Release Notes – LifeguardClock v1.2.0
+# Release Notes – LifeguardClock v1.2.1
 
-## Multi-Person-Editor: PIF-Routing & Browser-Cache-Fix
+## Sicherere Validierung & bessere Offline-Unterstützung
 
 ---
 
 ## Überblick
 
-Dieses Release behebt zwei kritische Fehler, die in Kombination dazu führten, dass
-Mehrpersonen-Stempel im Editor entweder in der falschen PIF-Datei landeten oder
-gar nicht angezeigt wurden, weil der Browser veraltete (oft leere) Cloud-Antworten
-aus dem HTTP-Cache lieferte.
-
-Zusätzlich wurde die Editor-Mappinglogik zwischen Display-Namen
-(`Martin Kammler`) und PIF-User-IDs (`martin_kammler`) auf die kanonische
-`lgc_users.json` umgestellt.
+Dieses Release behebt vier Schwachstellen, die durch den Code-Review von v1.2.0 identifiziert wurden:
+automatisches Löschen von PIF-Einträgen ohne Bestätigung, fehlendes Feedback beim
+Mehrpersonen-Stempeln, veraltete Typ-Konfiguration im Dashboard sowie fehlende Offline-Verfügbarkeit
+von admin.html, dashboard.html und editor.html.
 
 ---
 
 ## Änderungen im Detail
 
-### Multi-Person-Stempelung schreibt jetzt in die richtige PIF-Datei
+### „Alle prüfen" löscht nicht mehr automatisch
 
-Im Editor (`editor-app.js`) gilt: Wenn man im Add-Modal eine andere Person als die
-geladene anhakt, geht der Eintrag direkt in **deren** PIF-Datei. Vorher landete
-durch einen User-ID-Mismatch jeder Eintrag in einer separaten Datei mit
-Display-Name im Pfad (z. B. `lgc_pif_Martin Kammler_2026-05.json`).
+`fetchAndValidate()` entfernte bisher Kurzstempel-Paare (< 15 min) und Orphan-Stops
+stillschweigend aus allen PIF-Dateien und schrieb die bereinigten Versionen sofort zurück in
+die Cloud — ohne dass der User sah, was gelöscht wurde.
 
-Die Helfer-Funktion `nutzerToUserId(name)` mapped jetzt zuverlässig:
-- 1. Versuch: `localStorage.lgc_users` (synchronisiert mit `lgc_users.json` in der Cloud)
-- 2. Versuch: `CONFIG.defaultUsers`
-- Fallback: deterministische Transformation `lowercase + Umlautkonversion + Spaces→_`
+Jetzt erscheinen `short-pair`- und `orphan-stop`-Einträge als normale Validation-Cards im
+Prüf-Panel. Der User entscheidet pro Karte:
+- Zeiten korrigieren und speichern
+- Eintrag löschen
+- Überspringen
 
-`addPair` und `addSingle` vergleichen jetzt `nutzerToUserId(nutzer)` mit
-`logData.userId` — also dieselbe Format-Ebene.
+Das verhindert unbeabsichtigte Datenverluste durch den Auto-Cleanup.
 
-### Kein veralteter Cache mehr für Cloud-Daten
+### Success-Toast bei Mehrpersonen-Stempelung
 
-Alle GET- und PROPFIND-Aufrufe gegen Nextcloud nutzen jetzt `cache: 'no-store'`.
-Damit liefert der Browser nie wieder eine eingefrorene alte Version einer
-PIF-Datei. Vorher konnte das Dashboard, der Editor oder die Admin-Bereinigung
-Daten anzeigen, die nicht mehr dem Server entsprachen — und sie dann beim
-Speichern überschreiben.
+Wenn im Editor ein Paar oder ein Einzeleintrag für eine andere Person als die geladene
+gespeichert wird (`addPair` / `addSingle` mit `targetUserId !== logData.userId`), erscheint
+jetzt eine Bestätigungsmeldung. Vorher gab es nur Fehlermeldungen — bei Erfolg blieb das
+Feedback aus, sodass unklar war, ob der Eintrag tatsächlich geschrieben wurde.
 
-Betroffen waren:
-- `editor-app.js` (6 GETs)
-- `dashboard-app.js` (PROPFIND + PIF-GET)
-- `admin-app.js` (Typen, Events, Config, Users, PIF-Cleanup; 11 GETs/PROPFINDs)
-- `lifeguardclock.js` (PIF-Sync und lgc_users.json; 3 GETs)
+### Dashboard liest Typ-Konfiguration frisch aus der Cloud
 
-### Editor-Tab-Logik beim Datei-Laden
+Das Dashboard verwendet Typ-Labels und -Farben aus `lgc_types.json`. Bisher wurde nur
+`localStorage.lgc_type_config` ausgelesen — ein Wert, den LifeguardClock.html beim
+Cloud-Sync setzt. Auf Geräten, die die Hauptapp nicht gestartet haben, fehlten Labels
+und Farben.
 
-Nach „Alle prüfen" stand der Editor auf dem Validation-Tab. Das nächste geladene
-PIF wurde dann zwar in den Speicher geladen, aber das Validation-Panel blieb
-sichtbar — der Anwender sah „keine Einträge" im falschen Panel. Jetzt:
-- `renderAll()` versteckt das Validation-Panel im Tabellen-/Timeline-Modus
-- `loadFromCloud` / `loadFile` / `newFile` setzen `activeTab` zurück auf `table`
-  und markieren den Tab-Button aktiv
+Jetzt holt `_doCloudLoad()` die aktuelle `lgc_types.json` direkt beim Cloud-Laden und
+aktualisiert `CFG_TYPE_MAP` in-place — unabhängig vom localStorage-Zustand.
 
-Außerdem erkennt `loadFile` PIF-Dateien jetzt auch beim Drag-and-Drop korrekt.
+### Service Worker cached alle App-HTML-Dateien
 
-### Editor kennt jetzt alle Personen aus `lgc_users.json`
-
-`getKnownPersons()` zieht die Personenliste über `loadKnownUsers()` — bevorzugt
-aus `localStorage.lgc_users`. Damit erscheinen im Add-Modal alle in der Cloud
-registrierten Personen, nicht nur die in `config.js` deklarierten.
-`refreshUsersFromCloud()` aktualisiert den lokalen Cache automatisch beim
-Datei-Laden und bei „Alle prüfen".
-
-### Dashboard-Kalender ohne Leertage am Monatsanfang
-
-`cal-spacer` (graue Lücken für Wochentage vor dem Monatsersten) wurde aus
-`dashboard.html` und `dashboard-app.js` entfernt — der Monatskalender beginnt
-jetzt direkt mit Tag 1.
-
----
-
-## Tests
-
-- **Suite 18** (`addPair PIF-Routing`): 7 Tests. Realistisches Szenario mit
-  lowercase userId und Display-Name nutzer. Verifiziert auch den
-  Transformations-Fallback (`Bärbel Pößler` → `baerbel_poessler`).
-- **Suite 19** (`addSingle PIF-Routing`): 5 Tests, analog.
-- Setup nutzt jetzt `localStorage.lgc_users` (kanonisch) statt `CONFIG.defaultUsers`.
+`admin.html`, `dashboard.html` und `editor.html` wurden in `APP_SHELL` aufgenommen.
+Bisher war nur `LifeguardClock.html` Teil des Cache-First-Shells — die anderen Seiten
+wurden bei Offline-Betrieb nicht zuverlässig bereitgestellt.
 
 ---
 
 ## Service Worker
 
-- `CACHE_NAME` auf `lgc-shell-v25` erhöht — alle PWA-Clients laden beim nächsten
+- `CACHE_NAME` auf `lgc-shell-v26` erhöht — alle PWA-Clients laden beim nächsten
   Start die neue Version automatisch.
 
 ## Version
 
-- `APP_VERSION = '1.2.0'`
+- `APP_VERSION = '1.2.1'`
