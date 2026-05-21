@@ -4,6 +4,38 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.2.2] – 2026-05-21
+
+### Behoben
+
+- **Monatsbereinigung zeigt Vorschau vor dem Löschen** (`editor-app.js`, `editor.html`):
+  `runMonthCleanupCloud` und `runMonthCleanupDirectory` zeigen jetzt vor dem Schreiben
+  eine Bestätigungsabfrage mit der genauen Liste der zu löschenden Kurzstempel-Paare
+  (Person, Typ, Datum, Uhrzeit, Dauer). Klick auf „Abbrechen" führt die Bereinigung nicht
+  durch. Der Modal-Text nennt jetzt alle drei Aktionen explizit: Verschieben, Kurzpaar-
+  Entfernung und Anwesenheits-Ergänzung.
+
+- **Dashboard meldet ignorierte Stop-Einträge** (`dashboard-app.js`):
+  `buildDB` zählt Stop-Einträge ohne passenden Start auf demselben logischen Tag.
+  Nach dem Laden erscheint ein Toast, wenn solche Einträge ignoriert wurden
+  („X Stop-Einträge ohne Start ignoriert – bitte im Editor prüfen.").
+
+- **Kein irreführender „N Personen hinzugefügt"-Toast** (`editor-app.js`):
+  Der synchrone Toast nach dem Add-Dialog bei mehreren Personen wurde entfernt.
+  Er erschien bevor die Cloud-PUTs abgeschlossen waren und konnte darauffolgende
+  Einzel-Toasts (Success/Error) überdecken.
+
+- **Dashboard zeigt Hinweis bei nicht ladbarer Typ-Konfiguration** (`dashboard-app.js`):
+  Schlägt das Laden von `lgc_types.json` mit einem Netzwerk- oder Parse-Fehler fehl,
+  wird jetzt ein Toast angezeigt statt still auf alte localStorage-Typen zurückzufallen.
+
+### Version
+
+- `APP_VERSION` auf `'1.2.2'` gesetzt.
+- `CACHE_NAME` auf `lgc-shell-v27` erhöht.
+
+---
+
 ## [1.2.1] – 2026-05-21
 
 ### Behoben

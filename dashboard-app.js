@@ -242,6 +242,8 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       document.getElementById('header-range').textContent =
         `${fmtDateShort(DB.days[0])} – ${fmtDateShort(DB.days[DB.days.length-1])}`;
       renderAll();
+      if (DB.ignoredOrphanStops > 0)
+        showToast(`${DB.ignoredOrphanStops} Stop-Eintrag${DB.ignoredOrphanStops !== 1 ? 'e' : ''} ohne Start ignoriert – bitte im Editor prüfen.`);
     }
 
     document.getElementById('btn-load').addEventListener('click', async () => {
@@ -274,6 +276,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       const by = {};
       const personSet = new Set();
       const typeTotals = {};   // logType → Gesamtdauer aller Daten
+      let ignoredOrphanStops = 0;
 
       // Alle Quellen pro Tag zusammenführen bevor gepaart wird –
       // Start kann aus Gerätedatei stammen, Stop aus PIF (oder umgekehrt)
@@ -300,7 +303,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
             if (e.aktion === 'start') {
               openStart = e;
             } else if (e.aktion === 'stop') {
-              if (!openStart) continue; // verwaister Stop (kein Start auf diesem Tag) → überspringen
+              if (!openStart) { ignoredOrphanStops++; continue; } // verwaister Stop → überspringen
               let durMs = (e.dauer_ms > 0) ? e.dauer_ms : null;
               if (!durMs) {
                 durMs = new Date(e.zeitstempel) - new Date(openStart.zeitstempel);
@@ -330,7 +333,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       }
       const weeks = Object.keys(weekMap).sort();
 
-      return { by, days, persons, weekMap, weeks, typeTotals };
+      return { by, days, persons, weekMap, weeks, typeTotals, ignoredOrphanStops };
     }
 
     // ─── Alle Tabs neu rendern ────────────────────────────────────────────────
@@ -777,7 +780,9 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
               localStorage.setItem('lgc_type_config', JSON.stringify(td.types));
             }
           }
-        } catch {}
+        } catch {
+          showToast('Typ-Konfiguration nicht aktualisierbar – lokale Typen werden verwendet.');
+        }
         // Ordner anlegen falls noch nicht vorhanden (idempotent)
         await fetch(base, { method: 'MKCOL', headers: { Authorization: auth } }).catch(() => {});
         const res = await fetch(base, {
@@ -840,6 +845,8 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
         document.getElementById('header-range').textContent =
           `${fmtDateShort(DB.days[0])} – ${fmtDateShort(DB.days[DB.days.length-1])}`;
         renderAll();
+        if (DB.ignoredOrphanStops > 0)
+          showToast(`${DB.ignoredOrphanStops} Stop-Eintrag${DB.ignoredOrphanStops !== 1 ? 'e' : ''} ohne Start ignoriert – bitte im Editor prüfen.`);
       } catch(e) {
         btn.disabled = false; btn.textContent = '☁️ Cloud laden';
         showToast('Cloud-Fehler: ' + e.message);

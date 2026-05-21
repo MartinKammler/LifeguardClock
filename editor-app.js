@@ -605,12 +605,26 @@ async function runMonthCleanupCloud() {
     }));
 
     const cleanedByShortPair = {};
+    const removedPairLines = [];
     let totalRemoved = 0;
     for (const [key, pif] of Object.entries(pifMap)) {
-      const orig = pif.entries || [];
+      const orig    = pif.entries || [];
       const cleaned = removeShortPairs(orig, MIN_PAIR_DURATION_MS);
       if (cleaned.length !== orig.length) {
         totalRemoved += orig.length - cleaned.length;
+        const cleanedIds = new Set(cleaned.map(e => String(e.id)));
+        const removed    = orig.filter(e => !cleanedIds.has(String(e.id)));
+        const starts = removed.filter(e => e.aktion === 'start');
+        const stops  = removed.filter(e => e.aktion === 'stop');
+        for (const s of starts) {
+          const t = stops.find(e => e.nutzer === s.nutzer && e.typ === s.typ);
+          if (!t) continue;
+          const durMin = Math.round((new Date(t.zeitstempel) - new Date(s.zeitstempel)) / 60000);
+          const date = new Date(s.zeitstempel).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+          const tS = new Date(s.zeitstempel).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+          const tE = new Date(t.zeitstempel).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+          removedPairLines.push(`${s.nutzer}  ·  ${s.typ}  ·  ${date} ${tS}–${tE} (${durMin} min)`);
+        }
         cleanedByShortPair[key] = { ...pif, entries: cleaned };
         pifMap[key] = cleanedByShortPair[key];
       }
@@ -622,6 +636,13 @@ async function runMonthCleanupCloud() {
     }
     const totalAdded = applyAnwesenheitCheck(pifMap, modifiedPifs, newPifs);
     if (totalMoved === 0 && totalAdded === 0 && totalRemoved === 0) { showToast('Alle Einträge sind im richtigen Monats-File ✓'); return; }
+
+    if (totalRemoved > 0) {
+      const list = removedPairLines.map(l => `• ${l}`).join('\n');
+      if (!confirm(
+        `${totalRemoved} Kurzstempel-Paar${totalRemoved !== 1 ? 'e' : ''} (unter 15 Minuten) werden unwiderruflich gelöscht:\n\n${list}\n\nFortfahren?`
+      )) return;
+    }
 
     const hdrs = { Authorization: auth, 'Content-Type': 'application/json' };
     await Promise.all([
@@ -680,12 +701,26 @@ async function runMonthCleanupDirectory() {
     if (Object.keys(pifMap).length === 0) { showToast('Keine PIF-Dateien im Ordner gefunden.'); return; }
 
     const cleanedByShortPair = {};
+    const removedPairLines = [];
     let totalRemoved = 0;
     for (const [key, pif] of Object.entries(pifMap)) {
-      const orig = pif.entries || [];
+      const orig    = pif.entries || [];
       const cleaned = removeShortPairs(orig, MIN_PAIR_DURATION_MS);
       if (cleaned.length !== orig.length) {
         totalRemoved += orig.length - cleaned.length;
+        const cleanedIds = new Set(cleaned.map(e => String(e.id)));
+        const removed    = orig.filter(e => !cleanedIds.has(String(e.id)));
+        const starts = removed.filter(e => e.aktion === 'start');
+        const stops  = removed.filter(e => e.aktion === 'stop');
+        for (const s of starts) {
+          const t = stops.find(e => e.nutzer === s.nutzer && e.typ === s.typ);
+          if (!t) continue;
+          const durMin = Math.round((new Date(t.zeitstempel) - new Date(s.zeitstempel)) / 60000);
+          const date = new Date(s.zeitstempel).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+          const tS = new Date(s.zeitstempel).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+          const tE = new Date(t.zeitstempel).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+          removedPairLines.push(`${s.nutzer}  ·  ${s.typ}  ·  ${date} ${tS}–${tE} (${durMin} min)`);
+        }
         cleanedByShortPair[key] = { ...pif, entries: cleaned };
         pifMap[key] = cleanedByShortPair[key];
       }
@@ -697,6 +732,13 @@ async function runMonthCleanupDirectory() {
     }
     const totalAdded = applyAnwesenheitCheck(pifMap, modifiedPifs, newPifs);
     if (totalMoved === 0 && totalAdded === 0 && totalRemoved === 0) { showToast('Alle Einträge sind im richtigen Monats-File ✓'); return; }
+
+    if (totalRemoved > 0) {
+      const list = removedPairLines.map(l => `• ${l}`).join('\n');
+      if (!confirm(
+        `${totalRemoved} Kurzstempel-Paar${totalRemoved !== 1 ? 'e' : ''} (unter 15 Minuten) werden unwiderruflich gelöscht:\n\n${list}\n\nFortfahren?`
+      )) return;
+    }
 
     for (const [filename, pif] of Object.entries(modifiedPifs)) {
       const handle = handleMap[filename];
@@ -821,6 +863,7 @@ function validatePairs(log) {
 
 // ─── Kurzstempel-Cleanup-Helpers ─────────────────────────────────────────────
 const MIN_PAIR_DURATION_MS = 15 * 60 * 1000; // Dienste unter 15 min gelten nicht als gültige Stempelung
+
 
 function removeShortPairs(entries, maxMs) {
   const idsToRemove = new Set();
@@ -1953,7 +1996,6 @@ document.getElementById('add-confirm').addEventListener('click', () => {
     document.getElementById('modal-add').close();
     for (const nutzer of checked) addPair(nutzer, typ, localInputToIso(von), localInputToIso(bis));
   }
-  if (checked.length > 1) showToast(`${checked.length} Personen hinzugefügt`);
 });
 
 document.getElementById('btn-cleanup').addEventListener('click', () =>

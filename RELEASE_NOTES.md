@@ -1,64 +1,73 @@
-# Release Notes – LifeguardClock v1.2.1
+# Release Notes – LifeguardClock v1.2.2
 
-## Sicherere Validierung & bessere Offline-Unterstützung
+## Transparentere Datenbereinigung & besseres Feedback
 
 ---
 
 ## Überblick
 
-Dieses Release behebt vier Schwachstellen, die durch den Code-Review von v1.2.0 identifiziert wurden:
-automatisches Löschen von PIF-Einträgen ohne Bestätigung, fehlendes Feedback beim
-Mehrpersonen-Stempeln, veraltete Typ-Konfiguration im Dashboard sowie fehlende Offline-Verfügbarkeit
-von admin.html, dashboard.html und editor.html.
+Dieses Release schärft vier UX- und Datenintegritätspunkte, die im Code-Review von v1.2.1
+identifiziert wurden: die Monatsbereinigung zeigt jetzt eine vollständige Vorschau der zu
+löschenden Kurzstempel-Paare, das Dashboard meldet ignorierte Stop-Einträge, ein irreführender
+frühzeitiger Toast bei Mehrpersonen-Eingabe wurde entfernt, und Ladefehler der Typ-Konfiguration
+sind jetzt sichtbar.
 
 ---
 
 ## Änderungen im Detail
 
-### „Alle prüfen" löscht nicht mehr automatisch
+### Monatsbereinigung: Vorschau vor dem Löschen
 
-`fetchAndValidate()` entfernte bisher Kurzstempel-Paare (< 15 min) und Orphan-Stops
-stillschweigend aus allen PIF-Dateien und schrieb die bereinigten Versionen sofort zurück in
-die Cloud — ohne dass der User sah, was gelöscht wurde.
+Die Monatsbereinigung entfernt Stempel-Paare unter 15 Minuten. Bisher erschien nur eine
+Zahlmeldung — der User wusste nicht, welche Einträge betroffen waren.
 
-Jetzt erscheinen `short-pair`- und `orphan-stop`-Einträge als normale Validation-Cards im
-Prüf-Panel. Der User entscheidet pro Karte:
-- Zeiten korrigieren und speichern
-- Eintrag löschen
-- Überspringen
+Jetzt wird vor dem Schreiben ein Bestätigungsdialog angezeigt mit der vollständigen Liste
+der betroffenen Paare:
 
-Das verhindert unbeabsichtigte Datenverluste durch den Auto-Cleanup.
+```
+3 Kurzstempel-Paare (unter 15 Minuten) werden unwiderruflich gelöscht:
 
-### Success-Toast bei Mehrpersonen-Stempelung
+• Max Muster  ·  wachdienst  ·  21.05.2026 08:00–08:07 (7 min)
+• Anna Müller  ·  anwesenheit  ·  20.05.2026 14:30–14:38 (8 min)
+• Yannick Rehberg  ·  wachdienst  ·  19.05.2026 10:00–10:05 (5 min)
 
-Wenn im Editor ein Paar oder ein Einzeleintrag für eine andere Person als die geladene
-gespeichert wird (`addPair` / `addSingle` mit `targetUserId !== logData.userId`), erscheint
-jetzt eine Bestätigungsmeldung. Vorher gab es nur Fehlermeldungen — bei Erfolg blieb das
-Feedback aus, sodass unklar war, ob der Eintrag tatsächlich geschrieben wurde.
+Fortfahren?
+```
 
-### Dashboard liest Typ-Konfiguration frisch aus der Cloud
+„Abbrechen" bricht die gesamte Bereinigung ab — es wird nichts in die Cloud geschrieben.
 
-Das Dashboard verwendet Typ-Labels und -Farben aus `lgc_types.json`. Bisher wurde nur
-`localStorage.lgc_type_config` ausgelesen — ein Wert, den LifeguardClock.html beim
-Cloud-Sync setzt. Auf Geräten, die die Hauptapp nicht gestartet haben, fehlten Labels
-und Farben.
+Der Modal-Text nennt jetzt außerdem alle drei Aktionen explizit:
+- Verschiebt Einträge in den richtigen Monat
+- Entfernt Kurzstempel-Paare unter 15 Minuten
+- Ergänzt ggf. fehlende Anwesenheits-Blöcke
 
-Jetzt holt `_doCloudLoad()` die aktuelle `lgc_types.json` direkt beim Cloud-Laden und
-aktualisiert `CFG_TYPE_MAP` in-place — unabhängig vom localStorage-Zustand.
+### Dashboard meldet ignorierte Stop-Einträge
 
-### Service Worker cached alle App-HTML-Dateien
+Wenn das Dashboard einen Stop-Eintrag findet, dem kein Start auf demselben logischen Tag
+zugeordnet werden kann, wird dieser Eintrag ignoriert. Bisher geschah das stillschweigend.
 
-`admin.html`, `dashboard.html` und `editor.html` wurden in `APP_SHELL` aufgenommen.
-Bisher war nur `LifeguardClock.html` Teil des Cache-First-Shells — die anderen Seiten
-wurden bei Offline-Betrieb nicht zuverlässig bereitgestellt.
+Jetzt erscheint nach dem Laden ein Toast:
+„X Stop-Einträge ohne Start ignoriert – bitte im Editor prüfen."
+
+### Kein irreführender Toast bei Mehrpersonen-Eingabe
+
+Beim Hinzufügen von Einträgen für mehrere Personen gleichzeitig erschien sofort
+„N Personen hinzugefügt" — bevor die Cloud-Speicherungen abgeschlossen waren.
+Dieser Toast ist entfernt. Die individuellen Einzel-Toasts pro Person (Success/Error)
+bleiben erhalten und sind aussagekräftiger.
+
+### Dashboard: Fehler beim Laden der Typ-Konfiguration sichtbar
+
+Schlägt das Laden von `lgc_types.json` aus der Cloud mit einem Netzwerk- oder Parse-Fehler
+fehl, erscheint jetzt ein Hinweis-Toast statt eines stillen Fallbacks auf veraltete
+localStorage-Typen.
 
 ---
 
 ## Service Worker
 
-- `CACHE_NAME` auf `lgc-shell-v26` erhöht — alle PWA-Clients laden beim nächsten
-  Start die neue Version automatisch.
+- `CACHE_NAME` auf `lgc-shell-v27` erhöht.
 
 ## Version
 
-- `APP_VERSION = '1.2.1'`
+- `APP_VERSION = '1.2.2'`
