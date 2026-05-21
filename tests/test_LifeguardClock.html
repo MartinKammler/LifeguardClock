@@ -3258,21 +3258,36 @@ async function loadYearlyHoursFromCloud() {
   const hdrs     = cloudHeaders(cfg);
   const months   = [];
   for (let m = 1; m <= curMonth; m++) months.push(`${year}-${pad(m)}`);
-  let reachedCloud = false;
+
+  let any5xx     = false;
+  let anyNetErr  = false;
+  let any2xx     = false;
+
   const fetches = months.map(async mon => {
     try {
       const resp = await fetch(`${base}/lgc_pif_${userId}_${mon}.json`, { headers: hdrs, cache: 'no-store' });
-      reachedCloud = true;
+      if (resp.status >= 500) { any5xx = true; return []; }
+      if (resp.ok || resp.status === 404) any2xx = true;
       if (!resp.ok) return [];
       const data = await resp.json();
       return Array.isArray(data.entries) ? data.entries : [];
     } catch {
+      anyNetErr = true;
       return [];
     }
   });
   const results = await Promise.all(fetches);
-  if (!reachedCloud) throw new Error('Netzwerkfehler – Cloud nicht erreichbar');
-  return results.flat();
+  const allEntries = results.flat();
+
+  if (!any2xx) {
+    if (any5xx)    throw new Error('Cloud-Server-Fehler (HTTP 5xx) – lokale Daten werden angezeigt');
+    if (anyNetErr) throw new Error('Netzwerkfehler – Cloud nicht erreichbar');
+    throw new Error('Cloud nicht erreichbar');
+  }
+  if (allEntries.length === 0 && any5xx) {
+    throw new Error('Cloud-Server-Fehler (HTTP 5xx) – lokale Daten werden angezeigt');
+  }
+  return allEntries;
 }
 
 suite('loadYearlyHoursFromCloud');
@@ -3293,7 +3308,7 @@ await test('ruft fetch für jeden Monat von Jan bis heute auf', async () => {
   const origFetch = window.fetch;
   window.fetch = async (url) => {
     fetchedUrls.push(url);
-    return { ok: false }; // 404 – no entries, but reachedCloud = true
+    return { ok: false, status: 404 }; // 404 – no entries for that month
   };
   try { await loadYearlyHoursFromCloud(); } catch {}
   window.fetch = origFetch;
@@ -3309,9 +3324,9 @@ await test('kombiniert entries aus mehreren Monaten', async () => {
   currentUser = { id: 'u1', name: 'Max' };
   const origFetch = window.fetch;
   window.fetch = async (url) => {
-    if (url.includes('-01.json')) return { ok: true, json: async () => ({ entries: [{ nutzer: 'Max', typ: 'wachdienst', aktion: 'start', zeitstempel: '2026-01-01T08:00:00.000Z' }] }) };
-    if (url.includes('-02.json')) return { ok: true, json: async () => ({ entries: [{ nutzer: 'Max', typ: 'wachdienst', aktion: 'stop',  zeitstempel: '2026-02-01T10:00:00.000Z' }] }) };
-    return { ok: false };
+    if (url.includes('-01.json')) return { ok: true, status: 200, json: async () => ({ entries: [{ nutzer: 'Max', typ: 'wachdienst', aktion: 'start', zeitstempel: '2026-01-01T08:00:00.000Z' }] }) };
+    if (url.includes('-02.json')) return { ok: true, status: 200, json: async () => ({ entries: [{ nutzer: 'Max', typ: 'wachdienst', aktion: 'stop',  zeitstempel: '2026-02-01T10:00:00.000Z' }] }) };
+    return { ok: false, status: 404 };
   };
   const entries = await loadYearlyHoursFromCloud();
   window.fetch = origFetch;
@@ -3329,6 +3344,34 @@ await test('wirft bei komplettem Netzwerkfehler (alle fetches schlagen fehl)', a
   window.fetch = origFetch;
   currentUser = null;
   assert(threw, 'soll Exception werfen wenn alle fetches fehlschlagen');
+});
+
+await test('wirft bei HTTP 503 Server-Fehler (alle Monate)', async () => {
+  _testCloudCfg = { url: 'https://cloud.test', user: 'alice', pass: 'secret' };
+  currentUser = { id: 'u1', name: 'Max' };
+  const origFetch = window.fetch;
+  window.fetch = async () => ({ ok: false, status: 503 });
+  let err = null;
+  try { await loadYearlyHoursFromCloud(); } catch (e) { err = e; }
+  window.fetch = origFetch;
+  currentUser = null;
+  assertNotNull(err, 'soll Exception werfen bei 503');
+  assert(err.message.includes('5xx') || err.message.includes('Server'), 'Fehlermeldung erwähnt Server-Fehler: ' + err.message);
+});
+
+await test('wirft wenn alle Monate leer + ein 5xx vorkam', async () => {
+  _testCloudCfg = { url: 'https://cloud.test', user: 'alice', pass: 'secret' };
+  currentUser = { id: 'u1', name: 'Max' };
+  const origFetch = window.fetch;
+  window.fetch = async (url) => {
+    if (url.includes('-01.json')) return { ok: false, status: 503 };
+    return { ok: false, status: 404 };
+  };
+  let err = null;
+  try { await loadYearlyHoursFromCloud(); } catch (e) { err = e; }
+  window.fetch = origFetch;
+  currentUser = null;
+  assertNotNull(err, 'soll Exception werfen wenn 0 entries + 5xx');
 });
 
 /* ── computeHoursFromPIFs – 1:1 aus lifeguardclock.js ──────── */

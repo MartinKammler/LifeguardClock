@@ -4,6 +4,26 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.2.5] – 2026-05-21
+
+### Behoben
+
+- **„Meine Stunden" zeigte stillschweigend 0,0h bei HTTP 5xx Server-Fehlern**
+  (`lifeguardclock.js`): `loadYearlyHoursFromCloud` setzte `reachedCloud=true` auf
+  jede HTTP-Antwort — auch auf 503. Dadurch erhielt die UI ein leeres Entry-Array
+  zurück, der Fallback griff nicht und es erschien kein Hinweis-Toast. Die Funktion
+  unterscheidet jetzt zwischen 5xx-Server-Fehlern, 4xx (insb. 404 = kein PIF für
+  diesen Monat) und Netzwerkfehlern. Bei vollständig fehlgeschlagener Cloud
+  (nur 5xx oder Netzwerkfehler) wird wieder eine Exception geworfen → lokaler
+  Fallback + sprechender Toast.
+
+### Version
+
+- `APP_VERSION` auf `'1.2.5'` gesetzt.
+- `CACHE_NAME` auf `lgc-shell-v30` erhöht.
+
+---
+
 ## [1.2.4] – 2026-05-21
 
 ### Behoben

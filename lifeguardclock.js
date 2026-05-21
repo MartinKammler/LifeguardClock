@@ -156,7 +156,7 @@ function getDeviceId() {
   return id;
 }
 const DEVICE_ID   = getDeviceId();
-const APP_VERSION = '1.2.4';
+const APP_VERSION = '1.2.5';
 
 /* ── Proxy-Erkennung (admin-server.py auf localhost) ─────────
    Wenn die App über den lokalen Python-Proxy läuft, werden alle
@@ -3478,21 +3478,40 @@ async function loadYearlyHoursFromCloud() {
   const hdrs     = cloudHeaders(cfg);
   const months   = [];
   for (let m = 1; m <= curMonth; m++) months.push(`${year}-${pad(m)}`);
-  let reachedCloud = false;
+
+  let any5xx     = false;  // server error – 5xx
+  let anyNetErr  = false;  // network/CORS/abort
+  let any2xx     = false;  // got valid response (200 with content OR 404 = no data this month)
+
   const fetches = months.map(async mon => {
     try {
       const resp = await fetch(`${base}/lgc_pif_${userId}_${mon}.json`, { headers: hdrs, cache: 'no-store' });
-      reachedCloud = true;
+      if (resp.status >= 500) { any5xx = true; return []; }
+      // Treat 2xx and 404 as "cloud reachable" – 404 just means no PIF for that month
+      if (resp.ok || resp.status === 404) any2xx = true;
       if (!resp.ok) return [];
       const data = await resp.json();
       return Array.isArray(data.entries) ? data.entries : [];
     } catch {
+      anyNetErr = true;
       return [];
     }
   });
   const results = await Promise.all(fetches);
-  if (!reachedCloud) throw new Error('Netzwerkfehler – Cloud nicht erreichbar');
-  return results.flat();
+  const allEntries = results.flat();
+
+  // No usable response at all → throw so caller can fall back + toast
+  if (!any2xx) {
+    if (any5xx)    throw new Error('Cloud-Server-Fehler (HTTP 5xx) – lokale Daten werden angezeigt');
+    if (anyNetErr) throw new Error('Netzwerkfehler – Cloud nicht erreichbar');
+    throw new Error('Cloud nicht erreichbar');
+  }
+  // Some months reached the cloud but we got zero entries AND there were 5xx for others
+  // → very likely the server is unstable; warn the user
+  if (allEntries.length === 0 && any5xx) {
+    throw new Error('Cloud-Server-Fehler (HTTP 5xx) – lokale Daten werden angezeigt');
+  }
+  return allEntries;
 }
 
 async function showMyHours() {
