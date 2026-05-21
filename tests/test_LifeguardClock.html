@@ -63,7 +63,7 @@ const localStorage = {
 function resetStore() { localStorage.clear(); }
 
 /* ── Stub für DOM/Toast (nicht getestet) ───────────────────── */
-const currentUser = null;
+let currentUser = null;
 function syncDashboard() {}
 let _lastToast = null;
 function showToast(msg) { _lastToast = msg; }
@@ -87,6 +87,12 @@ function isCloudConfigured(cfg) { return !!(cfg && cfg.url && cfg.user && cfg.pa
 let _fetchPifCalls = [];
 async function fetchUserPif(id) { _fetchPifCalls.push(id); }
 function resetFetchPifCalls() { _fetchPifCalls = []; }
+function cloudDavBase(cfg) {
+  return `${(cfg.url || 'https://cloud.test').replace(/\/$/, '')}/remote.php/dav/files/${cfg.user}/LifeguardClock`;
+}
+function cloudHeaders(cfg, extra) {
+  return { 'Authorization': 'Basic test', ...extra };
+}
 
 function prevLogKey() {
   const d = new Date();
@@ -3239,6 +3245,92 @@ await test('zwei Nutzer: kurzes Paar nur beim richtigen Nutzer entfernt', () => 
   const result = removeShortPairs(entries, 15 * 60 * 1000);
   assertEqual(result.length, 2, 'nur Annas Paar entfernt, Max bleibt');
   assert(result.every(e => e.nutzer === 'Max'), 'verbleibende Einträge gehören Max');
+});
+
+/* ── loadYearlyHoursFromCloud – 1:1 aus lifeguardclock.js ─── */
+async function loadYearlyHoursFromCloud() {
+  const cfg = getCloudConfig();
+  if (!isCloudConfigured(cfg)) throw new Error('Cloud nicht konfiguriert');
+  const year     = new Date().getFullYear();
+  const curMonth = new Date().getMonth() + 1;
+  const userId   = currentUser.id;
+  const base     = cloudDavBase(cfg);
+  const hdrs     = cloudHeaders(cfg, { cache: 'no-store' });
+  const months   = [];
+  for (let m = 1; m <= curMonth; m++) months.push(`${year}-${pad(m)}`);
+  let reachedCloud = false;
+  const fetches = months.map(async mon => {
+    try {
+      const resp = await fetch(`${base}/lgc_pif_${userId}_${mon}.json`, { headers: hdrs, cache: 'no-store' });
+      reachedCloud = true;
+      if (!resp.ok) return [];
+      const data = await resp.json();
+      return Array.isArray(data.entries) ? data.entries : [];
+    } catch {
+      return [];
+    }
+  });
+  const results = await Promise.all(fetches);
+  if (!reachedCloud) throw new Error('Netzwerkfehler – Cloud nicht erreichbar');
+  return results.flat();
+}
+
+suite('loadYearlyHoursFromCloud');
+
+await test('wirft wenn Cloud nicht konfiguriert', async () => {
+  _testCloudCfg = {};
+  currentUser = { id: 'u1', name: 'Max' };
+  let threw = false;
+  try { await loadYearlyHoursFromCloud(); } catch { threw = true; }
+  assert(threw, 'soll Exception werfen wenn Cloud nicht konfiguriert');
+  currentUser = null;
+});
+
+await test('ruft fetch für jeden Monat von Jan bis heute auf', async () => {
+  _testCloudCfg = { url: 'https://cloud.test', user: 'alice', pass: 'secret' };
+  currentUser = { id: 'u1', name: 'Max' };
+  const fetchedUrls = [];
+  const origFetch = window.fetch;
+  window.fetch = async (url) => {
+    fetchedUrls.push(url);
+    return { ok: false }; // 404 – no entries, but reachedCloud = true
+  };
+  try { await loadYearlyHoursFromCloud(); } catch {}
+  window.fetch = origFetch;
+  currentUser = null;
+  const curMonth = new Date().getMonth() + 1;
+  assertEqual(fetchedUrls.length, curMonth, `soll ${curMonth} fetch-Aufrufe machen (Jan–heute)`);
+  assert(fetchedUrls[0].includes(`lgc_pif_u1_${new Date().getFullYear()}-01.json`), 'erster Aufruf: Januar');
+  assert(fetchedUrls[curMonth - 1].includes(`lgc_pif_u1_${new Date().getFullYear()}-${pad(curMonth)}.json`), 'letzter Aufruf: aktueller Monat');
+});
+
+await test('kombiniert entries aus mehreren Monaten', async () => {
+  _testCloudCfg = { url: 'https://cloud.test', user: 'alice', pass: 'secret' };
+  currentUser = { id: 'u1', name: 'Max' };
+  let callCount = 0;
+  const origFetch = window.fetch;
+  window.fetch = async (url) => {
+    callCount++;
+    if (url.includes('-01.json')) return { ok: true, json: async () => ({ entries: [{ nutzer: 'Max', typ: 'wachdienst', aktion: 'start', zeitstempel: '2026-01-01T08:00:00.000Z' }] }) };
+    if (url.includes('-02.json')) return { ok: true, json: async () => ({ entries: [{ nutzer: 'Max', typ: 'wachdienst', aktion: 'stop',  zeitstempel: '2026-02-01T10:00:00.000Z' }] }) };
+    return { ok: false };
+  };
+  const entries = await loadYearlyHoursFromCloud();
+  window.fetch = origFetch;
+  currentUser = null;
+  assert(entries.length >= 2, 'soll entries aus allen erfolgreichen Monaten kombinieren');
+});
+
+await test('wirft bei komplettem Netzwerkfehler (alle fetches schlagen fehl)', async () => {
+  _testCloudCfg = { url: 'https://cloud.test', user: 'alice', pass: 'secret' };
+  currentUser = { id: 'u1', name: 'Max' };
+  const origFetch = window.fetch;
+  window.fetch = async () => { throw new Error('network error'); };
+  let threw = false;
+  try { await loadYearlyHoursFromCloud(); } catch { threw = true; }
+  window.fetch = origFetch;
+  currentUser = null;
+  assert(threw, 'soll Exception werfen wenn alle fetches fehlschlagen');
 });
 
 /* ── computeHoursFromPIFs – 1:1 aus lifeguardclock.js ──────── */

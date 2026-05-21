@@ -3466,19 +3466,66 @@ function fmtQuarterH(ms) {
   return `${h},${frac}`;
 }
 
-function showMyHours() {
+async function loadYearlyHoursFromCloud() {
+  const cfg = getCloudConfig();
+  if (!isCloudConfigured(cfg)) throw new Error('Cloud nicht konfiguriert');
+  const year     = new Date().getFullYear();
+  const curMonth = new Date().getMonth() + 1;
+  const userId   = currentUser.id;
+  const base     = cloudDavBase(cfg);
+  const hdrs     = cloudHeaders(cfg, { cache: 'no-store' });
+  const months   = [];
+  for (let m = 1; m <= curMonth; m++) months.push(`${year}-${pad(m)}`);
+  let reachedCloud = false;
+  const fetches = months.map(async mon => {
+    try {
+      const resp = await fetch(`${base}/lgc_pif_${userId}_${mon}.json`, { headers: hdrs, cache: 'no-store' });
+      reachedCloud = true;
+      if (!resp.ok) return [];
+      const data = await resp.json();
+      return Array.isArray(data.entries) ? data.entries : [];
+    } catch {
+      return [];
+    }
+  });
+  const results = await Promise.all(fetches);
+  if (!reachedCloud) throw new Error('Netzwerkfehler – Cloud nicht erreichbar');
+  return results.flat();
+}
+
+async function showMyHours() {
   if (!currentUser) return;
-  renderMyHours();
+  const rowsEl = document.getElementById('my-hours-rows');
+  rowsEl.innerHTML = '<div style="text-align:center;padding:24px;color:var(--text-3)">&#x23F3; Lade…</div>';
   document.getElementById('my-hours-overlay').classList.add('visible');
+
+  let mine = {};
+  try {
+    const entries = await loadYearlyHoursFromCloud();
+    mine = computeHoursFromPIFs(entries, currentUser.name);
+  } catch {
+    mine = computeHours()[currentUser.name] || {};
+    showToast('Cloud nicht erreichbar – lokale Daten werden angezeigt');
+  }
+
+  // Add live elapsed for any currently open session on this device
+  for (const t of TYPES) {
+    const startMs = getTypeStartMs(currentUser.name, t.logType);
+    if (startMs) {
+      if (!mine[t.logType]) mine[t.logType] = { totalMs: 0 };
+      mine[t.logType].totalMs += Date.now() - startMs;
+      mine[t.logType].active = true;
+    }
+  }
+
+  renderMyHours(mine);
 }
 
 function closeMyHours() {
   document.getElementById('my-hours-overlay').classList.remove('visible');
 }
 
-function renderMyHours() {
-  const data    = computeHours();
-  const mine    = data[currentUser.name] || {};
+function renderMyHours(mine) {
   const rowsEl  = document.getElementById('my-hours-rows');
 
   const allRows = TYPES.map(t => {
