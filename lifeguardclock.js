@@ -3533,6 +3533,7 @@ function closeMyHours() {
 
 function renderMyHours(mine) {
   const rowsEl  = document.getElementById('my-hours-rows');
+  if (!rowsEl) return;
 
   const allRows = TYPES.map(t => {
     const d    = mine[t.logType];
