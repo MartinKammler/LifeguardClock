@@ -3496,25 +3496,31 @@ async function loadYearlyHoursFromCloud() {
 async function showMyHours() {
   if (!currentUser) return;
   const rowsEl = document.getElementById('my-hours-rows');
+  if (!rowsEl) return;
   rowsEl.innerHTML = '<div style="text-align:center;padding:24px;color:var(--text-3)">&#x23F3; Lade…</div>';
   document.getElementById('my-hours-overlay').classList.add('visible');
 
   let mine = {};
+  let fromCloud = false;
   try {
     const entries = await loadYearlyHoursFromCloud();
     mine = computeHoursFromPIFs(entries, currentUser.name);
-  } catch {
+    fromCloud = true;
+  } catch (e) {
     mine = computeHours()[currentUser.name] || {};
-    showToast('Cloud nicht erreichbar – lokale Daten werden angezeigt');
+    showToast(e?.message || 'Cloud nicht erreichbar – lokale Daten werden angezeigt');
   }
 
-  // Add live elapsed for any currently open session on this device
-  for (const t of TYPES) {
-    const startMs = getTypeStartMs(currentUser.name, t.logType);
-    if (startMs) {
-      if (!mine[t.logType]) mine[t.logType] = { totalMs: 0 };
-      mine[t.logType].totalMs += Date.now() - startMs;
-      mine[t.logType].active = true;
+  // Add live elapsed for the current open session (only needed on cloud path;
+  // computeHours() already includes it on the local fallback path)
+  if (fromCloud) {
+    for (const t of TYPES) {
+      const startMs = getTypeStartMs(currentUser.name, t.logType);
+      if (startMs) {
+        if (!mine[t.logType]) mine[t.logType] = { totalMs: 0 };
+        mine[t.logType].totalMs += Date.now() - startMs;
+        mine[t.logType].active = true;
+      }
     }
   }
 

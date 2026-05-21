@@ -3307,10 +3307,8 @@ await test('ruft fetch für jeden Monat von Jan bis heute auf', async () => {
 await test('kombiniert entries aus mehreren Monaten', async () => {
   _testCloudCfg = { url: 'https://cloud.test', user: 'alice', pass: 'secret' };
   currentUser = { id: 'u1', name: 'Max' };
-  let callCount = 0;
   const origFetch = window.fetch;
   window.fetch = async (url) => {
-    callCount++;
     if (url.includes('-01.json')) return { ok: true, json: async () => ({ entries: [{ nutzer: 'Max', typ: 'wachdienst', aktion: 'start', zeitstempel: '2026-01-01T08:00:00.000Z' }] }) };
     if (url.includes('-02.json')) return { ok: true, json: async () => ({ entries: [{ nutzer: 'Max', typ: 'wachdienst', aktion: 'stop',  zeitstempel: '2026-02-01T10:00:00.000Z' }] }) };
     return { ok: false };
