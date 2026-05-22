@@ -1472,7 +1472,7 @@ function cloudHeaders(cfg, extra) {
 }
 
 // Low-level PIF PUT with explicit ETag. Pass etag=null for new file (sends If-None-Match: *).
-// Throws on HTTP error. 412 → 'Konflikt – Datei wurde von anderem Gerät geändert'.
+// Throws on HTTP error. 412 → Error with code 'ETAG_CONFLICT'.
 async function davPutJsonWithEtag(url, content, etag, cfg) {
   const ifHeader = etag
     ? { 'If-Match': etag }
@@ -1483,13 +1483,18 @@ async function davPutJsonWithEtag(url, content, etag, cfg) {
     body: JSON.stringify(content),
   });
   if (resp.ok) return;
-  if (resp.status === 412) throw new Error('Konflikt – Datei wurde von anderem Gerät geändert');
+  if (resp.status === 412) {
+    throw Object.assign(
+      new Error('Konflikt – Datei wurde von anderem Gerät geändert'),
+      { code: 'ETAG_CONFLICT' }
+    );
+  }
   throw new Error(`PUT ${url}: HTTP ${resp.status}`);
 }
 
 // High-level PIF read-modify-write with retry on 412.
 // mergeFn(existing) returns the new JSON to write. existing is null if file does not exist.
-// On 412: re-reads, calls mergeFn again, retries. After maxRetries: throws.
+// On 412: re-reads, calls mergeFn again, retries. After maxRetries: throws enriched error.
 async function pifPutWithMerge(url, mergeFn, cfg, opts = {}) {
   const maxRetries = opts.maxRetries ?? 3;
   for (let attempt = 0; attempt < maxRetries; attempt++) {
@@ -1507,11 +1512,13 @@ async function pifPutWithMerge(url, mergeFn, cfg, opts = {}) {
       await davPutJsonWithEtag(url, newContent, etag, cfg);
       return true;
     } catch (e) {
-      if (e.message.startsWith('Konflikt') && attempt + 1 < maxRetries) continue;
+      if (e.code === 'ETAG_CONFLICT') {
+        if (attempt + 1 < maxRetries) continue;
+        throw new Error(`${url}: nach ${maxRetries} Versuchen weiterhin Konflikt`);
+      }
       throw e;
     }
   }
-  throw new Error(`${url}: nach ${maxRetries} Versuchen weiterhin Konflikt`);
 }
 
 async function ensureCloudFolder(cfg) {

@@ -3477,7 +3477,12 @@ async function davPutJsonWithEtag(url, content, etag, cfg) {
     body: JSON.stringify(content),
   });
   if (resp.ok) return;
-  if (resp.status === 412) throw new Error('Konflikt – Datei wurde von anderem Gerät geändert');
+  if (resp.status === 412) {
+    throw Object.assign(
+      new Error('Konflikt – Datei wurde von anderem Gerät geändert'),
+      { code: 'ETAG_CONFLICT' }
+    );
+  }
   throw new Error(`PUT ${url}: HTTP ${resp.status}`);
 }
 
@@ -3498,11 +3503,13 @@ async function pifPutWithMerge(url, mergeFn, cfg, opts = {}) {
       await davPutJsonWithEtag(url, newContent, etag, cfg);
       return true;
     } catch (e) {
-      if (e.message.startsWith('Konflikt') && attempt + 1 < maxRetries) continue;
+      if (e.code === 'ETAG_CONFLICT') {
+        if (attempt + 1 < maxRetries) continue;
+        throw new Error(`${url}: nach ${maxRetries} Versuchen weiterhin Konflikt`);
+      }
       throw e;
     }
   }
-  throw new Error(`${url}: nach ${maxRetries} Versuchen weiterhin Konflikt`);
 }
 
 /* helper to build mock fetch Response-like objects with headers */
