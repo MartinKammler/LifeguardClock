@@ -1636,14 +1636,26 @@ function mergeUserEntries(cloudEntries) {
   if (importedLog.normalizedCount) {
     console.warn(`Cloud-PIF normalisiert: ${importedLog.normalizedCount} Einträge ohne id.`);
   }
-  const existingIds = new Set(localLog.entries.map(e => String(e.id)));
-  const newEntries = importedLog.entries.filter(e => !existingIds.has(String(e.id)));
-  const base = newEntries.length
+  const localById = new Map(localLog.entries.map(e => [String(e.id), e]));
+  let updatedCount = 0;
+  const newEntries = [];
+  for (const ce of importedLog.entries) {
+    const local = localById.get(String(ce.id));
+    if (!local) {
+      newEntries.push(ce);
+      continue;
+    }
+    if (ce.updatedAt && (!local.updatedAt || ce.updatedAt > local.updatedAt)) {
+      Object.assign(local, ce);
+      updatedCount++;
+    }
+  }
+  const changed = localLog.normalizedCount > 0 || newEntries.length > 0 || updatedCount > 0;
+  if (!changed) return false;
+  const merged = newEntries.length
     ? [...localLog.entries, ...newEntries].sort(compareLogEntries)
     : localLog.entries;
-  const changed = localLog.normalizedCount > 0 || newEntries.length > 0;
-  if (!changed) return false;
-  saveLog(base);
+  saveLog(merged);
   return true;
 }
 

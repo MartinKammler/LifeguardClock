@@ -2270,14 +2270,28 @@ await test('getAllStates() zeigt keinen Toast bei gültigem JSON', () => {
 ══════════════════════════════════════════════════════════════ */
 suite('34 – mergeUserEntries');
 
-// 1:1 aus LifeguardClock.html
+// 1:1 aus LifeguardClock.html (vereinfacht – ohne Normalisierung/Cutoff)
 function mergeUserEntries(cloudEntries) {
   if (!Array.isArray(cloudEntries) || !cloudEntries.length) return false;
   const log = getLog();
-  const existingIds = new Set(log.map(e => String(e.id)));
-  const newEntries = cloudEntries.filter(e => !existingIds.has(String(e.id)));
-  if (!newEntries.length) return false;
-  const merged = [...log, ...newEntries].sort(compareLogEntries);
+  const localById = new Map(log.map(e => [String(e.id), e]));
+  let updatedCount = 0;
+  const newEntries = [];
+  for (const ce of cloudEntries) {
+    const local = localById.get(String(ce.id));
+    if (!local) {
+      newEntries.push(ce);
+      continue;
+    }
+    if (ce.updatedAt && (!local.updatedAt || ce.updatedAt > local.updatedAt)) {
+      Object.assign(local, ce);
+      updatedCount++;
+    }
+  }
+  if (!newEntries.length && updatedCount === 0) return false;
+  const merged = newEntries.length
+    ? [...log, ...newEntries].sort(compareLogEntries)
+    : log;
   saveLog(merged);
   return true;
 }
@@ -2341,6 +2355,118 @@ await test('Einträge werden nach Zeitstempel sortiert gespeichert', () => {
   assertEqual(log[0].id, 5,  'erster Eintrag soll früheren Zeitstempel haben');
   assertEqual(log[1].id, 30, 'zweiter Eintrag soll späteren Zeitstempel haben');
   resetStore();
+});
+
+/* ══════════════════════════════════════════════════════════════
+   mergeUserEntries – updatedAt-Logik
+══════════════════════════════════════════════════════════════ */
+suite('mergeUserEntries (updatedAt)');
+
+await test('Cloud-Eintrag mit neuerem updatedAt ersetzt lokalen', () => {
+  resetStore();
+  saveLog([{ id: 1, nutzer: 'Max', typ: 'wachdienst', aktion: 'start',
+             zeitstempel: '2026-05-01T08:00:00.000Z', updatedAt: '2026-05-01T08:00:00.000Z' }]);
+  const changed = mergeUserEntries([
+    { id: 1, nutzer: 'Max', typ: 'wachdienst', aktion: 'start',
+      zeitstempel: '2026-05-01T08:30:00.000Z', updatedAt: '2026-05-02T10:00:00.000Z' },
+  ]);
+  assert(changed, 'soll true zurückgeben');
+  const log = getLog();
+  assertEqual(log.length, 1, 'Log hat weiterhin 1 Eintrag');
+  assertEqual(log[0].zeitstempel, '2026-05-01T08:30:00.000Z', 'Zeitstempel wurde ersetzt');
+  resetStore();
+});
+
+await test('Cloud ohne updatedAt, lokal ohne → lokal bleibt (Status quo)', () => {
+  resetStore();
+  saveLog([{ id: 1, nutzer: 'Max', typ: 'wachdienst', aktion: 'start',
+             zeitstempel: '2026-05-01T08:00:00.000Z' }]);
+  const changed = mergeUserEntries([
+    { id: 1, nutzer: 'Max', typ: 'wachdienst', aktion: 'start',
+      zeitstempel: '2026-05-01T08:30:00.000Z' },
+  ]);
+  assert(!changed, 'soll false zurückgeben');
+  assertEqual(getLog()[0].zeitstempel, '2026-05-01T08:00:00.000Z', 'lokal unverändert');
+  resetStore();
+});
+
+await test('Cloud ohne updatedAt, lokal mit → lokal bleibt (Editor war später)', () => {
+  resetStore();
+  saveLog([{ id: 1, nutzer: 'Max', typ: 'wachdienst', aktion: 'start',
+             zeitstempel: '2026-05-01T09:00:00.000Z', updatedAt: '2026-05-02T10:00:00.000Z' }]);
+  const changed = mergeUserEntries([
+    { id: 1, nutzer: 'Max', typ: 'wachdienst', aktion: 'start',
+      zeitstempel: '2026-05-01T08:00:00.000Z' },
+  ]);
+  assert(!changed, 'soll false zurückgeben');
+  assertEqual(getLog()[0].zeitstempel, '2026-05-01T09:00:00.000Z', 'lokale Edit bleibt erhalten');
+  resetStore();
+});
+
+await test('Beide haben updatedAt, Cloud älter → lokal bleibt', () => {
+  resetStore();
+  saveLog([{ id: 1, nutzer: 'Max', typ: 'wachdienst', aktion: 'start',
+             zeitstempel: '2026-05-01T09:00:00.000Z', updatedAt: '2026-05-03T10:00:00.000Z' }]);
+  const changed = mergeUserEntries([
+    { id: 1, nutzer: 'Max', typ: 'wachdienst', aktion: 'start',
+      zeitstempel: '2026-05-01T08:00:00.000Z', updatedAt: '2026-05-02T10:00:00.000Z' },
+  ]);
+  assert(!changed, 'soll false zurückgeben');
+  assertEqual(getLog()[0].zeitstempel, '2026-05-01T09:00:00.000Z', 'neuere lokale updatedAt gewinnt');
+  resetStore();
+});
+
+await test('Beide haben gleiches updatedAt → idempotent, lokal bleibt', () => {
+  resetStore();
+  saveLog([{ id: 1, nutzer: 'Max', typ: 'wachdienst', aktion: 'start',
+             zeitstempel: '2026-05-01T09:00:00.000Z', updatedAt: '2026-05-02T10:00:00.000Z' }]);
+  const changed = mergeUserEntries([
+    { id: 1, nutzer: 'Max', typ: 'wachdienst', aktion: 'start',
+      zeitstempel: '2026-05-01T08:00:00.000Z', updatedAt: '2026-05-02T10:00:00.000Z' },
+  ]);
+  assert(!changed, 'soll false zurückgeben (idempotent)');
+  assertEqual(getLog()[0].zeitstempel, '2026-05-01T09:00:00.000Z', 'lokal unverändert');
+  resetStore();
+});
+
+await test('Neue ID aus Cloud → angehängt wie bisher', () => {
+  resetStore();
+  saveLog([{ id: 1, nutzer: 'Max', typ: 'wachdienst', aktion: 'start',
+             zeitstempel: '2026-05-01T08:00:00.000Z' }]);
+  const changed = mergeUserEntries([
+    { id: 2, nutzer: 'Max', typ: 'wachdienst', aktion: 'stop',
+      zeitstempel: '2026-05-01T10:00:00.000Z', updatedAt: '2026-05-02T10:00:00.000Z' },
+  ]);
+  assert(changed, 'soll true zurückgeben');
+  assertEqual(getLog().length, 2, 'neuer Eintrag wurde angehängt');
+  resetStore();
+});
+
+await test('Mischung: neu + updated + unverändert → korrekt', () => {
+  resetStore();
+  saveLog([
+    { id: 1, nutzer: 'Max', typ: 'wachdienst',  aktion: 'start',
+      zeitstempel: '2026-05-01T08:00:00.000Z' },
+    { id: 2, nutzer: 'Max', typ: 'anwesenheit', aktion: 'start',
+      zeitstempel: '2026-05-01T09:00:00.000Z', updatedAt: '2026-05-02T10:00:00.000Z' },
+    { id: 3, nutzer: 'Max', typ: 'wachdienst',  aktion: 'stop',
+      zeitstempel: '2026-05-01T10:00:00.000Z' },
+  ]);
+  const changed = mergeUserEntries([
+    { id: 1, nutzer: 'Max', typ: 'wachdienst',  aktion: 'start',
+      zeitstempel: '2026-05-01T08:15:00.000Z', updatedAt: '2026-05-03T11:00:00.000Z' },
+    { id: 2, nutzer: 'Max', typ: 'anwesenheit', aktion: 'start',
+      zeitstempel: '2026-05-01T08:30:00.000Z', updatedAt: '2026-05-01T10:00:00.000Z' },
+    { id: 4, nutzer: 'Anna', typ: 'wachdienst', aktion: 'start',
+      zeitstempel: '2026-05-02T08:00:00.000Z' },
+  ]);
+  assert(changed, 'soll true zurückgeben');
+  const log = getLog();
+  assertEqual(log.length, 4, 'eine neue ID → 4 Einträge total');
+  const e1 = log.find(e => e.id === 1);
+  const e2 = log.find(e => e.id === 2);
+  assertEqual(e1.zeitstempel, '2026-05-01T08:15:00.000Z', 'id 1 wurde aktualisiert');
+  assertEqual(e2.zeitstempel, '2026-05-01T09:00:00.000Z', 'id 2 blieb wegen neuerer lokaler updatedAt');
 });
 
 /* ══════════════════════════════════════════════════════════════
