@@ -4,6 +4,27 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.2.9] – 2026-05-22
+
+### Behoben
+
+- **Admin-Passwort-Sperre überlebt Seitenreload** (`lifeguardclock.js`):
+  Nach 3 Fehlversuchen wurde `_adminPwLockUntil` nur im Arbeitsspeicher gehalten.
+  Ein Reload der Seite setzte die 5-Minuten-Sperre zurück. Die Sperre wird nun
+  in localStorage (`lgc_admin_pw_lock`) gespeichert und beim Laden
+  wiederhergestellt. Bei erfolgreichem Login und nach Ablauf der Sperrzeit
+  wird der Eintrag automatisch entfernt.
+
+### Service Worker
+
+- `CACHE_NAME` auf `lgc-shell-v34` erhöht.
+
+### Version
+
+- `APP_VERSION = '1.2.9'`
+
+---
+
 ## [1.2.8] – 2026-05-22
 
 ### Behoben

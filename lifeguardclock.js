@@ -156,7 +156,7 @@ function getDeviceId() {
   return id;
 }
 const DEVICE_ID   = getDeviceId();
-const APP_VERSION = '1.2.8';
+const APP_VERSION = '1.2.9';
 
 /* ── Proxy-Erkennung (admin-server.py auf localhost) ─────────
    Wenn die App über den lokalen Python-Proxy läuft, werden alle
@@ -875,8 +875,14 @@ function _hidePinLockout() {
   document.getElementById('pin-dots')?.classList.remove('locked');
   document.getElementById('pin-error').textContent = '';
 }
+const ADMIN_PW_LOCK_KEY = 'lgc_admin_pw_lock';
 let _adminPwFailCount = 0;
-let _adminPwLockUntil = 0;
+let _adminPwLockUntil = (() => {
+  const stored = parseInt(localStorage.getItem(ADMIN_PW_LOCK_KEY) || '0', 10);
+  const val = isNaN(stored) ? 0 : stored;
+  if (val > 0 && val <= Date.now()) { localStorage.removeItem(ADMIN_PW_LOCK_KEY); return 0; }
+  return val;
+})();
 
 function _rateLockoutMinutes(until) {
   return Math.ceil((until - Date.now()) / 60000);
@@ -2846,7 +2852,9 @@ async function submitAdminPw() {
   }
 
   if (await verifyAdminPw(input.value)) {
-    _adminPwFailCount = 0; // Reset bei Erfolg
+    _adminPwFailCount = 0;
+    _adminPwLockUntil = 0;
+    localStorage.removeItem(ADMIN_PW_LOCK_KEY);
     cancelAdminPw();
     openAdmin();
   } else {
@@ -2854,6 +2862,7 @@ async function submitAdminPw() {
     if (_adminPwFailCount >= RATE_MAX_FAILS) {
       _adminPwLockUntil = Date.now() + RATE_LOCKOUT_MS;
       _adminPwFailCount = 0;
+      localStorage.setItem(ADMIN_PW_LOCK_KEY, String(_adminPwLockUntil));
       if (errEl) errEl.textContent = 'Zu viele Fehlversuche – gesperrt für 5 Minuten';
     } else {
       const left = RATE_MAX_FAILS - _adminPwFailCount;
