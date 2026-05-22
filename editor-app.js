@@ -1482,8 +1482,8 @@ async function _saveEntriesToCloudPif(userId, month, entries, creds) {
     const cloudEntries = Array.isArray(existing?.entries) ? existing.entries : [];
     const ids = new Set(cloudEntries.map(e => String(e.id)));
     const newEntries = entries.filter(e => !ids.has(String(e.id)));
-    const base = existing ?? { version: 1, userId, month };
-    return buildPifOutput({ ...base, entries: [...cloudEntries, ...newEntries] });
+    const seed = existing ?? { version: 1, userId, month };
+    return buildPifOutput({ ...seed, entries: [...cloudEntries, ...newEntries] });
   }, creds);
 }
 
