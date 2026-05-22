@@ -126,7 +126,6 @@ function populateTypSelect() {
 
 // ─── Utils ────────────────────────────────────────────────────────────────────
 function genId() { return Date.now() + Math.random(); }
-const _sleep = ms => new Promise(r => setTimeout(r, ms));
 let _editorToastTimer = null;
 function showToast(msg) {
   const el = document.getElementById('toast');
@@ -139,23 +138,7 @@ function showToast(msg) {
 function sameEntryId(a, b) { return String(a) === String(b); }
 
 // ─── PIF / Monats-Helpers ─────────────────────────────────────────────────────
-// Logischer Tag eines Stempel-Zeitstempels: lokale Zeit-Komponenten, vor dayBoundaryHour
-// gelten als Vortag. Liefert 'YYYY-MM-DD' oder '' bei ungültigem Input.
-// 1:1-Copy aus lifeguardclock.js.
-function logicalDayFromIso(iso, dayBoundaryHour) {
-  if (!iso) return '';
-  const cfgBoundary = (typeof CONFIG !== 'undefined' && CONFIG) ? CONFIG.dayBoundaryHour : undefined;
-  const boundary = dayBoundaryHour ?? cfgBoundary ?? 4;
-  const d = new Date(iso);
-  if (isNaN(d)) return '';
-  if (d.getHours() < boundary) d.setDate(d.getDate() - 1);
-  const p = n => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`;
-}
-
-function logicalMonthFromIso(iso, dayBoundaryHour) {
-  return logicalDayFromIso(iso, dayBoundaryHour).slice(0, 7);
-}
+function monthFromIso(iso) { return iso ? String(iso).slice(0, 7) : ''; }
 
 // Extrahiert YYYY-MM aus einem PIF-Dateinamen oder -Pfad (lgc_pif_<id>_YYYY-MM.json)
 function pifMonthFromKey(key) {
@@ -172,14 +155,6 @@ function buildPifOutput(pif) {
   const entries = pif.entries || [];
   return { ...pif, exported: new Date().toISOString(), count: entries.length };
 }
-
-// Marks an existing entry as modified by the editor.
-// The merge logic in lifeguardclock.js's mergeUserEntries uses this field
-// to decide whether a cloud-side entry should replace the local copy on tablets.
-function markEntryUpdated(entry) {
-  entry.updatedAt = new Date().toISOString();
-}
-
 function getEntryById(id) {
   return logData?.log?.find(e => sameEntryId(e.id, id));
 }
@@ -304,77 +279,6 @@ function cloudDavBase(creds) {
 
 function cloudAuth(creds) {
   return 'Basic ' + btoa(unescape(encodeURIComponent(creds.user + ':' + creds.pass)));
-}
-
-// Mirror of pifPutWithMerge from lifeguardclock.js, using cloudAuth(creds) for the editor's
-// credentials shape. Identical logic.
-async function davPutJsonWithEtag(url, content, etag, creds) {
-  const ifHeader = etag
-    ? { 'If-Match': etag }
-    : { 'If-None-Match': '*' };
-  const resp = await fetch(url, {
-    method: 'PUT',
-    headers: {
-      Authorization: cloudAuth(creds),
-      'Content-Type': 'application/json',
-      ...ifHeader,
-    },
-    body: JSON.stringify(content),
-  });
-  if (resp.ok) return;
-  if (resp.status === 412) {
-    throw Object.assign(
-      new Error('Konflikt – Datei wurde von anderem Gerät geändert'),
-      { code: 'ETAG_CONFLICT' }
-    );
-  }
-  if (resp.status === 423) {
-    throw Object.assign(new Error('Datei gesperrt'), { code: 'FILE_LOCKED' });
-  }
-  throw new Error(`PUT ${url}: HTTP ${resp.status}`);
-}
-
-// Unconditional PUT (no If-Match, no If-None-Match) — for rollback paths only.
-// DO NOT use for regular sync writes; ETag protection should always be preferred.
-async function davPutJsonForce(url, content, creds) {
-  const resp = await fetch(url, {
-    method: 'PUT',
-    headers: {
-      Authorization: cloudAuth(creds),
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(content),
-  });
-  if (!resp.ok) throw new Error(`Force PUT ${url}: HTTP ${resp.status}`);
-}
-
-async function pifPutWithMerge(url, mergeFn, creds, opts = {}) {
-  const maxRetries = opts.maxRetries ?? 3;
-  for (let attempt = 0; attempt < maxRetries; attempt++) {
-    let existing = null;
-    let etag = null;
-    const r = await fetch(url, { headers: { Authorization: cloudAuth(creds) }, cache: 'no-store' });
-    if (r.ok) {
-      existing = await r.json();
-      etag = r.headers.get('ETag');
-    } else if (r.status !== 404) {
-      throw new Error(`Read ${url}: HTTP ${r.status}`);
-    }
-    const newContent = await mergeFn(existing);
-    try {
-      await davPutJsonWithEtag(url, newContent, etag, creds);
-      return true;
-    } catch (e) {
-      if (e.code === 'ETAG_CONFLICT' || e.code === 'FILE_LOCKED') {
-        if (attempt + 1 < maxRetries) {
-          if (e.code === 'FILE_LOCKED') await _sleep(1500);
-          continue;
-        }
-        throw new Error(`${url}: nach ${maxRetries} Versuchen weiterhin ${e.code === 'FILE_LOCKED' ? 'gesperrt' : 'Konflikt'}`);
-      }
-      throw e;
-    }
-  }
 }
 
 function syncCloudSaveBtn() {
@@ -508,17 +412,12 @@ async function saveToCloud() {
   try {
     const out = { ...logData, exported: new Date().toISOString(), count: logData.log.length };
     if (cloudIsPIF) { out.entries = out.log; delete out.log; }
-    const body    = JSON.stringify(out, null, 2);
-    const headers = { Authorization: cloudAuth(creds), 'Content-Type': 'application/json' };
-    let lastErr;
-    for (let attempt = 0; attempt < 4; attempt++) {
-      if (attempt > 0) await _sleep(1500);
-      const r = await fetch(cloudFileUrl, { method: 'PUT', headers, body });
-      if (r.ok)           { lastErr = null; break; }
-      if (r.status === 423) { lastErr = new Error('HTTP 423 – Datei gesperrt'); continue; }
-      throw new Error(`HTTP ${r.status}`);
-    }
-    if (lastErr) throw lastErr;
+    const r = await fetch(cloudFileUrl, {
+      method: 'PUT',
+      headers: { Authorization: cloudAuth(creds), 'Content-Type': 'application/json' },
+      body: JSON.stringify(out, null, 2),
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
     cloudDirty = false;
     syncCloudSaveBtn();
   } catch(e) {
@@ -546,14 +445,14 @@ function analyzeCrossMonthEntries(pifMap) {
     if (!fileMonth || !userId) continue;
 
     const entries   = pif.entries || [];
-    const misplaced = entries.filter(e => logicalMonthFromIso(e.zeitstempel) !== fileMonth);
+    const misplaced = entries.filter(e => monthFromIso(e.zeitstempel) !== fileMonth);
     if (misplaced.length === 0) continue;
 
-    modifiedPifs[key] = { ...pif, entries: entries.filter(e => logicalMonthFromIso(e.zeitstempel) === fileMonth) };
+    modifiedPifs[key] = { ...pif, entries: entries.filter(e => monthFromIso(e.zeitstempel) === fileMonth) };
     totalMoved += misplaced.length;
 
     for (const entry of misplaced) {
-      const targetMonth    = logicalMonthFromIso(entry.zeitstempel);
+      const targetMonth    = monthFromIso(entry.zeitstempel);
       const targetFilename = `lgc_pif_${userId}_${targetMonth}.json`;
       if (!pendingByFile[targetFilename])
         pendingByFile[targetFilename] = { userId, month: targetMonth, entries: [] };
@@ -697,20 +596,13 @@ async function runMonthCleanupCloud() {
     if (pifHrefs.length === 0) { showToast('Keine PIF-Dateien gefunden.'); return; }
 
     const pifMap = {};
-    const pifEtags = {};  // href → ETag from GET (or null if missing)
     await Promise.all(pifHrefs.map(async href => {
       const url = IS_PROXY ? href : creds.url.trim().replace(/\/$/, '') + (href.startsWith('/') ? href : '/' + href);
       try {
         const r = await fetch(url, { headers: { Authorization: auth }, cache: 'no-store' });
-        if (r.ok) {
-          pifMap[href] = await r.json();
-          pifEtags[href] = r.headers.get('ETag');
-        }
+        if (r.ok) pifMap[href] = await r.json();
       } catch {}
     }));
-
-    // Snapshot of original PIFs BEFORE any cleanup mutation — backup uses this.
-    const pifMapOriginal = { ...pifMap };
 
     const cleanedByShortPair = {};
     const removedPairLines = [];
@@ -752,64 +644,18 @@ async function runMonthCleanupCloud() {
       )) return;
     }
 
-    // ── Backup-Snapshot vor dem Schreiben anlegen ──
-    const ts = new Date();
-    const stamp = `${ts.getFullYear()}${String(ts.getMonth()+1).padStart(2,'0')}${String(ts.getDate()).padStart(2,'0')}_${String(ts.getHours()).padStart(2,'0')}${String(ts.getMinutes()).padStart(2,'0')}${String(ts.getSeconds()).padStart(2,'0')}`;
-    const backupName = `lgc_backup_${stamp}.json`;
-    const backupFolder = `${base}/cleanup_backups`;
-    const backupUrl = `${backupFolder}/${backupName}`;
-    await fetch(backupFolder, { method: 'MKCOL', headers: { Authorization: auth } }).catch(() => {});
-    const backupData = {
-      version: 1,
-      createdAt: new Date().toISOString(),
-      sourcePifs: Object.fromEntries(
-        Object.keys(pifMapOriginal).map(href => [href, { etag: pifEtags[href] || null, pif: pifMapOriginal[href] }])
-      ),
-    };
-    try {
-      await davPutJsonWithEtag(backupUrl, backupData, null, creds);
-    } catch (e) {
-      showToast(`Backup-Datei konnte nicht angelegt werden — Cleanup abgebrochen (${e.message})`);
-      return;
-    }
-
-    // ── PUT-Phase mit Tracking & Rollback ──
-    const writtenModified = [];
-    const writtenNew = [];
-    try {
-      for (const [href, pif] of Object.entries(modifiedPifs)) {
+    const hdrs = { Authorization: auth, 'Content-Type': 'application/json' };
+    await Promise.all([
+      ...Object.entries(modifiedPifs).map(([href, pif]) => {
         const url = IS_PROXY ? href : creds.url.trim().replace(/\/$/, '') + (href.startsWith('/') ? href : '/' + href);
-        await davPutJsonWithEtag(url, buildPifOutput(pif), pifEtags[href] || null, creds);
-        writtenModified.push({ href, url });
-      }
-      for (const [filename, pif] of Object.entries(newPifs)) {
-        const url = `${base}/${filename}`;
-        await davPutJsonWithEtag(url, buildPifOutput(pif), null, creds);
-        writtenNew.push({ filename, url });
-      }
-    } catch (writeErr) {
-      // Rollback: bereits geschriebene Files auf Backup-Stand zurücksetzen
-      let restoreFailures = 0;
-      for (const { href, url } of writtenModified) {
-        const original = backupData.sourcePifs[href]?.pif;
-        if (!original) { restoreFailures++; continue; }
-        try { await davPutJsonForce(url, original, creds); }
-        catch { restoreFailures++; }
-      }
-      for (const { url } of writtenNew) {
-        try {
-          const r = await fetch(url, { method: 'DELETE', headers: { Authorization: auth } });
-          // 404 is treated as success — file already absent is the desired post-rollback state
-          if (!r.ok && r.status !== 404) restoreFailures++;
-        } catch { restoreFailures++; }
-      }
-      if (restoreFailures === 0) {
-        showToast(`Bereinigung fehlgeschlagen (${writeErr.message}) — Stand vor Cleanup wiederhergestellt`);
-      } else {
-        showToast(`Bereinigung fehlgeschlagen — Wiederherstellung unvollständig (${restoreFailures} Datei(en)). Backup: cleanup_backups/${backupName}`);
-      }
-      return;
-    }
+        return fetch(url, { method: 'PUT', headers: hdrs, body: JSON.stringify(buildPifOutput(pif), null, 2) })
+          .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); });
+      }),
+      ...Object.entries(newPifs).map(([filename, pif]) =>
+        fetch(`${base}/${filename}`, { method: 'PUT', headers: hdrs, body: JSON.stringify(buildPifOutput(pif), null, 2) })
+          .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); })
+      ),
+    ]);
 
     const parts = [];
     if (totalRemoved) parts.push(`${totalRemoved} Kurzstempel-Eintrag${totalRemoved !== 1 ? 'e' : ''} entfernt`);
@@ -1071,6 +917,12 @@ function removeOrphanStops(entries) {
 
 // ─── buildValidationIssues ───────────────────────────────────────────────────
 function buildValidationIssues(enrichedEntries, typesConfig) {
+  const DAY_BOUNDARY = 4;
+  function logicalDay(isoTs) {
+    const d = new Date(isoTs);
+    if (d.getHours() < DAY_BOUNDARY) d.setDate(d.getDate() - 1);
+    return d.toISOString().slice(0, 10);
+  }
   const groups = {};
   for (const e of enrichedEntries) {
     const k = `${e.nutzer}|||${e.typ}`;
@@ -1085,20 +937,20 @@ function buildValidationIssues(enrichedEntries, typesConfig) {
       if (e.aktion === 'start') {
         if (openStart) {
           issues.push({ issueType: 'double-start', person: e.nutzer, logType: e.typ,
-            logicalDate: logicalDayFromIso(openStart.zeitstempel), mainEntry: null,
+            logicalDate: logicalDay(openStart.zeitstempel), mainEntry: null,
             entries: [openStart, e], pifHref: openStart.pifHref, linked: [], skipped: false });
         }
         openStart = e;
       } else {
         if (!openStart) {
           issues.push({ issueType: 'orphan-stop', person: e.nutzer, logType: e.typ,
-            logicalDate: logicalDayFromIso(e.zeitstempel), mainEntry: e,
+            logicalDate: logicalDay(e.zeitstempel), mainEntry: e,
             entries: [e], pifHref: e.pifHref, linked: [], skipped: false });
         } else {
           const durMs = new Date(e.zeitstempel) - new Date(openStart.zeitstempel);
           if (durMs > 0 && durMs < MIN_PAIR_DURATION_MS) {
             issues.push({ issueType: 'short-pair', person: e.nutzer, logType: e.typ,
-              logicalDate: logicalDayFromIso(openStart.zeitstempel), mainEntry: null,
+              logicalDate: logicalDay(openStart.zeitstempel), mainEntry: null,
               entries: [openStart, e], pifHref: openStart.pifHref, linked: [], skipped: false });
           }
           openStart = null;
@@ -1107,7 +959,7 @@ function buildValidationIssues(enrichedEntries, typesConfig) {
     }
     if (openStart) {
       issues.push({ issueType: 'open-start', person: openStart.nutzer, logType: openStart.typ,
-        logicalDate: logicalDayFromIso(openStart.zeitstempel), mainEntry: openStart,
+        logicalDate: logicalDay(openStart.zeitstempel), mainEntry: openStart,
         entries: [openStart], pifHref: openStart.pifHref, linked: [], skipped: false });
     }
   }
@@ -1162,10 +1014,7 @@ function applyOrphanStopFix(issue, startIso) {
   const stopInCache = validationPifCache[issue.pifHref].entries.find(
     e => String(e.id) === String(issue.mainEntry.id)
   );
-  if (stopInCache) {
-    stopInCache.dauer_ms = new Date(stopInCache.zeitstempel) - new Date(startIso);
-    markEntryUpdated(stopInCache);
-  }
+  if (stopInCache) stopInCache.dauer_ms = new Date(stopInCache.zeitstempel) - new Date(startIso);
 }
 
 function applyDoubleStartFix(issue, deleteId) {
@@ -1185,14 +1034,10 @@ function applyShortPairFix(issue, newStartIso, newStopIso) {
   const stopInCache = validationPifCache[stop.pifHref].entries.find(
     e => String(e.id) === String(stop.id)
   );
-  if (startInCache) {
-    startInCache.zeitstempel = newStartIso;
-    markEntryUpdated(startInCache);
-  }
+  if (startInCache) startInCache.zeitstempel = newStartIso;
   if (stopInCache) {
     stopInCache.zeitstempel = newStopIso;
     stopInCache.dauer_ms = new Date(newStopIso) - new Date(newStartIso);
-    markEntryUpdated(stopInCache);
   }
 }
 
@@ -1209,20 +1054,14 @@ function applyDeleteFix(issue) {
 async function savePifHrefs(hrefs) {
   const creds = getCloudCreds();
   if (!creds) throw new Error('Keine Cloud-Zugangsdaten');
-  await Promise.all([...new Set(hrefs)].map(async href => {
+  await Promise.all([...new Set(hrefs)].map(href => {
     const pif = validationPifCache[href];
     const out = { ...pif, exported: new Date().toISOString(), count: pif.entries.length };
-    const body    = JSON.stringify(out, null, 2);
-    const headers = { Authorization: cloudAuth(creds), 'Content-Type': 'application/json' };
-    let lastErr;
-    for (let attempt = 0; attempt < 4; attempt++) {
-      if (attempt > 0) await _sleep(1500);
-      const r = await fetch(href, { method: 'PUT', headers, body });
-      if (r.ok)             { lastErr = null; break; }
-      if (r.status === 423) { lastErr = new Error(`HTTP 423 – Datei gesperrt`); continue; }
-      throw new Error(`HTTP ${r.status}`);
-    }
-    if (lastErr) throw lastErr;
+    return fetch(href, {
+      method: 'PUT',
+      headers: { Authorization: cloudAuth(creds), 'Content-Type': 'application/json' },
+      body: JSON.stringify(out, null, 2),
+    }).then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); });
   }));
 }
 
@@ -1529,7 +1368,7 @@ function addPair(nutzer, typ, vonIso, bisIso) {
   // PIF-Modus: Einträge für eine andere Person direkt in deren PIF schreiben
   const targetUserId = nutzerToUserId(nutzer);
   if (cloudIsPIF && cloudFileUrl && logData?.userId && targetUserId && targetUserId !== logData.userId) {
-    const pairMonth = logicalMonthFromIso(vonIso);
+    const pairMonth = monthFromIso(vonIso);
     const creds     = getCloudCreds();
     if (pairMonth && creds) {
       const addAnw = _anwesenheitNeeded(nutzer, typ, vonIso, bisIso);
@@ -1551,7 +1390,7 @@ function addPair(nutzer, typ, vonIso, bisIso) {
   const addAnw = _anwesenheitNeeded(nutzer, typ, vonIso, bisIso);
 
   // Feature: Paar in richtigen Monats-PIF schreiben wenn Monat ≠ geladener File
-  const pairMonth   = logicalMonthFromIso(vonIso);
+  const pairMonth   = monthFromIso(vonIso);
   const loadedMonth = (cloudIsPIF && cloudFileUrl) ? pifMonthFromKey(cloudFileUrl) : null;
   const userId      = logData?.userId || null;
   const creds       = getCloudCreds();
@@ -1587,21 +1426,34 @@ function addPair(nutzer, typ, vonIso, bisIso) {
 // Holt einen Monats-PIF aus der Cloud (erstellt ihn falls nicht vorhanden) und fügt Einträge hinzu.
 async function _saveEntriesToCloudPif(userId, month, entries, creds) {
   const base = cloudDavBase(creds);
+  const auth = cloudAuth(creds);
   const url  = `${base}/lgc_pif_${userId}_${month}.json`;
-  await pifPutWithMerge(url, (existing) => {
-    const cloudEntries = Array.isArray(existing?.entries) ? existing.entries : [];
-    const ids = new Set(cloudEntries.map(e => String(e.id)));
-    const newEntries = entries.filter(e => !ids.has(String(e.id)));
-    const seed = existing ?? { version: 1, userId, month };
-    return buildPifOutput({ ...seed, entries: [...cloudEntries, ...newEntries] });
-  }, creds);
+
+  let pif;
+  const r = await fetch(url, { headers: { Authorization: auth }, cache: 'no-store' });
+  if (r.ok) {
+    pif = await r.json();
+    if (!Array.isArray(pif.entries)) pif.entries = [];
+    pif.entries.push(...entries);
+  } else if (r.status === 404) {
+    pif = { version: 1, userId, month, entries };
+  } else {
+    throw new Error(`HTTP ${r.status}`);
+  }
+
+  const putR = await fetch(url, {
+    method: 'PUT',
+    headers: { Authorization: auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify(buildPifOutput(pif), null, 2),
+  });
+  if (!putR.ok) throw new Error(`PUT HTTP ${putR.status}`);
 }
 
 function addSingle(nutzer, typ, aktion, zeitstempel) {
   // PIF-Modus: Einträge für eine andere Person direkt in deren PIF schreiben
   const targetUserId = nutzerToUserId(nutzer);
   if (cloudIsPIF && cloudFileUrl && logData?.userId && targetUserId && targetUserId !== logData.userId) {
-    const month = logicalMonthFromIso(zeitstempel);
+    const month = monthFromIso(zeitstempel);
     const creds = getCloudCreds();
     if (month && creds) {
       _saveEntriesToCloudPif(targetUserId, month, [{ id: genId(), nutzer, typ, aktion, zeitstempel }], creds)
@@ -1678,10 +1530,8 @@ function saveEdit(id) {
       if (stop) {
         const dur = new Date(stop.zeitstempel) - new Date(zeitstempel);
         stop.dauer_ms = dur;
-        markEntryUpdated(stop);
       }
     }
-    markEntryUpdated(e);
   });
 }
 

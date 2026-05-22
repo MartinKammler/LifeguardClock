@@ -156,7 +156,7 @@ function getDeviceId() {
   return id;
 }
 const DEVICE_ID   = getDeviceId();
-const APP_VERSION = '1.2.10';
+const APP_VERSION = '1.3.0';
 
 /* ── Proxy-Erkennung (admin-server.py auf localhost) ─────────
    Wenn die App über den lokalen Python-Proxy läuft, werden alle
@@ -489,22 +489,6 @@ function todayISO(d = new Date()) {
   // lokale Komponenten verwenden – toISOString() würde nach UTC konvertieren
   // und kann in deutschen Zeitzonen rund um Mitternacht den falschen Tag liefern
   return `${dt.getFullYear()}-${pad(dt.getMonth()+1)}-${pad(dt.getDate())}`;
-}
-
-// Logischer Tag eines Stempel-Zeitstempels: lokale Zeit-Komponenten, vor dayBoundaryHour
-// gelten als Vortag. Liefert 'YYYY-MM-DD' oder '' bei ungültigem Input.
-function logicalDayFromIso(iso, dayBoundaryHour) {
-  if (!iso) return '';
-  const cfgBoundary = (typeof CONFIG !== 'undefined' && CONFIG) ? CONFIG.dayBoundaryHour : undefined;
-  const boundary = dayBoundaryHour ?? cfgBoundary ?? 4;
-  const d = new Date(iso);
-  if (isNaN(d)) return '';
-  if (d.getHours() < boundary) d.setDate(d.getDate() - 1);
-  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
-}
-
-function logicalMonthFromIso(iso, dayBoundaryHour) {
-  return logicalDayFromIso(iso, dayBoundaryHour).slice(0, 7);
 }
 
 function currentHHMM() {
@@ -875,14 +859,8 @@ function _hidePinLockout() {
   document.getElementById('pin-dots')?.classList.remove('locked');
   document.getElementById('pin-error').textContent = '';
 }
-const ADMIN_PW_LOCK_KEY = 'lgc_admin_pw_lock';
 let _adminPwFailCount = 0;
-let _adminPwLockUntil = (() => {
-  const stored = parseInt(localStorage.getItem(ADMIN_PW_LOCK_KEY) || '0', 10);
-  const val = isNaN(stored) ? 0 : stored;
-  if (val > 0 && val <= Date.now()) { localStorage.removeItem(ADMIN_PW_LOCK_KEY); return 0; }
-  return val;
-})();
+let _adminPwLockUntil = 0;
 
 function _rateLockoutMinutes(until) {
   return Math.ceil((until - Date.now()) / 60000);
@@ -1492,68 +1470,6 @@ function cloudHeaders(cfg, extra) {
     ...extra,
   };
 }
-
-// Low-level PIF PUT with explicit ETag. Pass etag=null for new file (sends If-None-Match: *).
-// Throws on HTTP error. 412 → Error with code 'ETAG_CONFLICT'.
-async function davPutJsonWithEtag(url, content, etag, cfg) {
-  const ifHeader = etag
-    ? { 'If-Match': etag }
-    : { 'If-None-Match': '*' };
-  const resp = await fetch(url, {
-    method: 'PUT',
-    headers: { ...cloudHeaders(cfg), ...ifHeader },
-    body: JSON.stringify(content),
-  });
-  if (resp.ok) return;
-  if (resp.status === 412) {
-    throw Object.assign(
-      new Error('Konflikt – Datei wurde von anderem Gerät geändert'),
-      { code: 'ETAG_CONFLICT' }
-    );
-  }
-  throw new Error(`PUT ${url}: HTTP ${resp.status}`);
-}
-
-// Unconditional PUT (no If-Match, no If-None-Match) — for rollback paths only.
-// DO NOT use for regular sync writes; ETag protection should always be preferred.
-async function davPutJsonForce(url, content, cfg) {
-  const resp = await fetch(url, {
-    method: 'PUT',
-    headers: cloudHeaders(cfg),
-    body: JSON.stringify(content),
-  });
-  if (!resp.ok) throw new Error(`Force PUT ${url}: HTTP ${resp.status}`);
-}
-
-// High-level PIF read-modify-write with retry on 412.
-// mergeFn(existing) returns the new JSON to write. existing is null if file does not exist.
-// On 412: re-reads, calls mergeFn again, retries. After maxRetries: throws enriched error.
-async function pifPutWithMerge(url, mergeFn, cfg, opts = {}) {
-  const maxRetries = opts.maxRetries ?? 3;
-  for (let attempt = 0; attempt < maxRetries; attempt++) {
-    let existing = null;
-    let etag = null;
-    const r = await fetch(url, { headers: cloudHeaders(cfg), cache: 'no-store' });
-    if (r.ok) {
-      existing = await r.json();
-      etag = r.headers.get('ETag');
-    } else if (r.status !== 404) {
-      throw new Error(`Read ${url}: HTTP ${r.status}`);
-    }
-    const newContent = await mergeFn(existing);
-    try {
-      await davPutJsonWithEtag(url, newContent, etag, cfg);
-      return true;
-    } catch (e) {
-      if (e.code === 'ETAG_CONFLICT') {
-        if (attempt + 1 < maxRetries) continue;
-        throw new Error(`${url}: nach ${maxRetries} Versuchen weiterhin Konflikt`);
-      }
-      throw e;
-    }
-  }
-}
-
 async function ensureCloudFolder(cfg) {
   try {
     await fetch(cloudDavBase(cfg), {
@@ -1669,27 +1585,14 @@ function mergeUserEntries(cloudEntries) {
   if (importedLog.normalizedCount) {
     console.warn(`Cloud-PIF normalisiert: ${importedLog.normalizedCount} Einträge ohne id.`);
   }
-  const localById = new Map(localLog.entries.map(e => [String(e.id), e]));
-  let updatedCount = 0;
-  const newEntries = [];
-  for (const ce of importedLog.entries) {
-    const local = localById.get(String(ce.id));
-    if (!local) {
-      newEntries.push(ce);
-      continue;
-    }
-    if (ce.updatedAt && (!local.updatedAt || ce.updatedAt > local.updatedAt)) {
-      const idx = localLog.entries.indexOf(local);
-      if (idx >= 0) localLog.entries[idx] = ce;  // ref-swap: deletes fields missing in cloud
-      updatedCount++;
-    }
-  }
-  const changed = localLog.normalizedCount > 0 || newEntries.length > 0 || updatedCount > 0;
-  if (!changed) return false;
-  const merged = newEntries.length
+  const existingIds = new Set(localLog.entries.map(e => String(e.id)));
+  const newEntries = importedLog.entries.filter(e => !existingIds.has(String(e.id)));
+  const base = newEntries.length
     ? [...localLog.entries, ...newEntries].sort(compareLogEntries)
     : localLog.entries;
-  saveLog(merged);
+  const changed = localLog.normalizedCount > 0 || newEntries.length > 0;
+  if (!changed) return false;
+  saveLog(base);
   return true;
 }
 
@@ -1725,44 +1628,58 @@ async function pushUserPif(userId, month = todayISO().slice(0, 7)) {
   if (!user) return false;
   const pifUrl = `${cloudDavBase(cfg)}/lgc_pif_${userId}_${month}.json`;
 
+  // Bestehende PIF lesen – bewahrt Einträge die per Editor / anderes Gerät nachgetragen wurden
+  let cloudEntries = [];
+  try {
+    const resp = await fetch(pifUrl, { headers: cloudHeaders(cfg) });
+    if (resp.ok) {
+      const data = await resp.json();
+      cloudEntries = Array.isArray(data.entries) ? data.entries : [];
+    }
+  } catch {}
+
   const _cutoff = CONFIG.logStartDate;
   const localEntries = getLogByMonth(month)
-    .filter(e => e.nutzer === user.name && logicalMonthFromIso(e.zeitstempel) === month)
+    .filter(e => e.nutzer === user.name && e.zeitstempel?.startsWith(month))
     .filter(e => !_cutoff || !e.zeitstempel || e.zeitstempel >= _cutoff);
 
+  // Cloud-Einträge als Basis; lokale Nicht-Auto-Einträge ergänzen die noch nicht in Cloud sind
+  const cloudIds = new Set(cloudEntries.map(e => String(e.id)));
+  const merged = [...cloudEntries];
+  for (const e of localEntries) {
+    if (!e.auto && !cloudIds.has(String(e.id))) merged.push(e);
+  }
+
+  // Auto-Stops nur einfügen wenn kein echter Stop für dieselbe Session existiert
+  for (const autoStop of localEntries.filter(e => e.auto && e.aktion === 'stop')) {
+    if (cloudIds.has(String(autoStop.id))) continue;
+    const stopTs = new Date(autoStop.zeitstempel).getTime();
+    const pairedStart = merged
+      .filter(e => e.nutzer === autoStop.nutzer && e.typ === autoStop.typ &&
+                   e.aktion === 'start' && new Date(e.zeitstempel).getTime() < stopTs)
+      .sort((a, b) => new Date(b.zeitstempel) - new Date(a.zeitstempel))[0];
+    if (!pairedStart) continue;
+    const startTs = new Date(pairedStart.zeitstempel).getTime();
+    // Jeder vorhandene Stop (echt oder bereits gepushter Auto-Stop) blockiert diesen
+    const hasRealStop = merged.some(e =>
+      e.nutzer === autoStop.nutzer && e.typ === autoStop.typ && e.aktion === 'stop' &&
+      new Date(e.zeitstempel).getTime() > startTs && new Date(e.zeitstempel).getTime() <= stopTs
+    );
+    if (!hasRealStop) merged.push(autoStop);
+  }
+
+  const payload = JSON.stringify({
+    version:  1,
+    userId,
+    userName: user.name,
+    month,
+    exported: new Date().toISOString(),
+    entries:  merged.sort(compareLogEntries),
+  });
   try {
     await ensureCloudFolder(cfg);
-    await pifPutWithMerge(pifUrl, (existing) => {
-      const cloudEntries = Array.isArray(existing?.entries) ? existing.entries : [];
-      const cloudIds = new Set(cloudEntries.map(e => String(e.id)));
-      const merged = [...cloudEntries];
-      for (const e of localEntries) {
-        if (!e.auto && !cloudIds.has(String(e.id))) merged.push(e);
-      }
-      for (const autoStop of localEntries.filter(e => e.auto && e.aktion === 'stop')) {
-        if (cloudIds.has(String(autoStop.id))) continue;
-        const stopTs = new Date(autoStop.zeitstempel).getTime();
-        const pairedStart = merged
-          .filter(e => e.nutzer === autoStop.nutzer && e.typ === autoStop.typ &&
-                       e.aktion === 'start' && new Date(e.zeitstempel).getTime() < stopTs)
-          .sort((a, b) => new Date(b.zeitstempel) - new Date(a.zeitstempel))[0];
-        if (!pairedStart) continue;
-        const startTs = new Date(pairedStart.zeitstempel).getTime();
-        const hasRealStop = merged.some(e =>
-          e.nutzer === autoStop.nutzer && e.typ === autoStop.typ && e.aktion === 'stop' &&
-          new Date(e.zeitstempel).getTime() > startTs && new Date(e.zeitstempel).getTime() <= stopTs
-        );
-        if (!hasRealStop) merged.push(autoStop);
-      }
-      return {
-        version:  1,
-        userId,
-        userName: user.name,
-        month,
-        exported: new Date().toISOString(),
-        entries:  merged.sort(compareLogEntries),
-      };
-    }, cfg);
+    const resp = await fetch(pifUrl, { method: 'PUT', headers: cloudHeaders(cfg), body: payload });
+    if (!resp.ok) throw new Error(`PIF ${userId}/${month}: HTTP ${resp.status}`);
     return true;
   } catch (e) {
     addCloudErr(e?.message || `PIF ${userId}/${month}: Sync fehlgeschlagen`);
@@ -2852,9 +2769,7 @@ async function submitAdminPw() {
   }
 
   if (await verifyAdminPw(input.value)) {
-    _adminPwFailCount = 0;
-    _adminPwLockUntil = 0;
-    localStorage.removeItem(ADMIN_PW_LOCK_KEY);
+    _adminPwFailCount = 0; // Reset bei Erfolg
     cancelAdminPw();
     openAdmin();
   } else {
@@ -2862,7 +2777,6 @@ async function submitAdminPw() {
     if (_adminPwFailCount >= RATE_MAX_FAILS) {
       _adminPwLockUntil = Date.now() + RATE_LOCKOUT_MS;
       _adminPwFailCount = 0;
-      localStorage.setItem(ADMIN_PW_LOCK_KEY, String(_adminPwLockUntil));
       if (errEl) errEl.textContent = 'Zu viele Fehlversuche – gesperrt für 5 Minuten';
     } else {
       const left = RATE_MAX_FAILS - _adminPwFailCount;

@@ -161,20 +161,7 @@ function commit(fn) {
   pushHistory();
   renderAll();
 }
-// Logischer Tag/Monat eines Stempel-Zeitstempels (1:1 aus editor-app.js)
-function logicalDayFromIso(iso, dayBoundaryHour) {
-  if (!iso) return '';
-  const cfgBoundary = (typeof CONFIG !== 'undefined' && CONFIG) ? CONFIG.dayBoundaryHour : undefined;
-  const boundary = dayBoundaryHour ?? cfgBoundary ?? 4;
-  const d = new Date(iso);
-  if (isNaN(d)) return '';
-  if (d.getHours() < boundary) d.setDate(d.getDate() - 1);
-  const p = n => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`;
-}
-function logicalMonthFromIso(iso, dayBoundaryHour) {
-  return logicalDayFromIso(iso, dayBoundaryHour).slice(0, 7);
-}
+function monthFromIso(iso) { return iso ? String(iso).slice(0, 7) : ''; }
 function pifMonthFromKey(key) {
   const m = String(key).match(/lgc_pif_.+_(\d{4}-\d{2})\.json$/);
   return m ? m[1] : '';
@@ -213,7 +200,7 @@ function addPair(nutzer, typ, vonIso, bisIso) {
   const durMs = new Date(bisIso) - new Date(vonIso);
   const targetUserId = nutzerToUserId(nutzer);
   if (cloudIsPIF && cloudFileUrl && logData?.userId && targetUserId && targetUserId !== logData.userId) {
-    const pairMonth = logicalMonthFromIso(vonIso);
+    const pairMonth = monthFromIso(vonIso);
     const creds     = getCloudCreds();
     if (pairMonth && creds) {
       _saveEntriesToCloudPif(targetUserId, pairMonth, [
@@ -233,7 +220,7 @@ function addPair(nutzer, typ, vonIso, bisIso) {
 function addSingle(nutzer, typ, aktion, zeitstempel) {
   const targetUserId = nutzerToUserId(nutzer);
   if (cloudIsPIF && cloudFileUrl && logData?.userId && targetUserId && targetUserId !== logData.userId) {
-    const month = logicalMonthFromIso(zeitstempel);
+    const month = monthFromIso(zeitstempel);
     const creds = getCloudCreds();
     if (month && creds) {
       _saveEntriesToCloudPif(targetUserId, month,
@@ -299,6 +286,12 @@ const MIN_PAIR_DURATION_MS = 15 * 60 * 1000;
 
 // ─── buildValidationIssues (1:1 aus editor-app.js) ───────────────────────────
 function buildValidationIssues(enrichedEntries, typesConfig) {
+  const DAY_BOUNDARY = 4;
+  function logicalDay(isoTs) {
+    const d = new Date(isoTs);
+    if (d.getHours() < DAY_BOUNDARY) d.setDate(d.getDate() - 1);
+    return d.toISOString().slice(0, 10);
+  }
   const groups = {};
   for (const e of enrichedEntries) {
     const k = `${e.nutzer}|||${e.typ}`;
@@ -313,20 +306,20 @@ function buildValidationIssues(enrichedEntries, typesConfig) {
       if (e.aktion === 'start') {
         if (openStart) {
           issues.push({ issueType: 'double-start', person: e.nutzer, logType: e.typ,
-            logicalDate: logicalDayFromIso(openStart.zeitstempel), mainEntry: null,
+            logicalDate: logicalDay(openStart.zeitstempel), mainEntry: null,
             entries: [openStart, e], pifHref: openStart.pifHref, linked: [], skipped: false });
         }
         openStart = e;
       } else {
         if (!openStart) {
           issues.push({ issueType: 'orphan-stop', person: e.nutzer, logType: e.typ,
-            logicalDate: logicalDayFromIso(e.zeitstempel), mainEntry: e,
+            logicalDate: logicalDay(e.zeitstempel), mainEntry: e,
             entries: [e], pifHref: e.pifHref, linked: [], skipped: false });
         } else {
           const durMs = new Date(e.zeitstempel) - new Date(openStart.zeitstempel);
           if (durMs > 0 && durMs < MIN_PAIR_DURATION_MS) {
             issues.push({ issueType: 'short-pair', person: e.nutzer, logType: e.typ,
-              logicalDate: logicalDayFromIso(openStart.zeitstempel), mainEntry: null,
+              logicalDate: logicalDay(openStart.zeitstempel), mainEntry: null,
               entries: [openStart, e], pifHref: openStart.pifHref, linked: [], skipped: false });
           }
           openStart = null;
@@ -335,7 +328,7 @@ function buildValidationIssues(enrichedEntries, typesConfig) {
     }
     if (openStart) {
       issues.push({ issueType: 'open-start', person: openStart.nutzer, logType: openStart.typ,
-        logicalDate: logicalDayFromIso(openStart.zeitstempel), mainEntry: openStart,
+        logicalDate: logicalDay(openStart.zeitstempel), mainEntry: openStart,
         entries: [openStart], pifHref: openStart.pifHref, linked: [], skipped: false });
     }
   }
@@ -1199,7 +1192,7 @@ localStorage.setItem('lgc_users', JSON.stringify([
   addPair('Ben Schulz', 'anwesenheit', TS08, TS12);
   eq('18-3: PIF-Call ausgelöst',           1,            _savedPifCalls.length);
   eq('18-3: userId = ben_schulz (lower)',  'ben_schulz', _savedPifCalls[0]?.userId);
-  eq('18-3: month korrekt',                logicalMonthFromIso(TS08), _savedPifCalls[0]?.month);
+  eq('18-3: month korrekt',                TS08.slice(0, 7), _savedPifCalls[0]?.month);
 })();
 
 // 18-4: cloudIsPIF=true, Fremdperson → NICHT in logData.log
