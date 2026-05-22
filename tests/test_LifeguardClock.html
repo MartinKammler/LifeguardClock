@@ -2284,7 +2284,8 @@ function mergeUserEntries(cloudEntries) {
       continue;
     }
     if (ce.updatedAt && (!local.updatedAt || ce.updatedAt > local.updatedAt)) {
-      Object.assign(local, ce);
+      const idx = log.indexOf(local);
+      if (idx >= 0) log[idx] = ce;  // ref-swap: replaces all fields, deletes those missing in cloud
       updatedCount++;
     }
   }
@@ -2467,6 +2468,25 @@ await test('Mischung: neu + updated + unverändert → korrekt', () => {
   const e2 = log.find(e => e.id === 2);
   assertEqual(e1.zeitstempel, '2026-05-01T08:15:00.000Z', 'id 1 wurde aktualisiert');
   assertEqual(e2.zeitstempel, '2026-05-01T09:00:00.000Z', 'id 2 blieb wegen neuerer lokaler updatedAt');
+});
+
+await test('Cloud löscht dauer_ms (aktion stop→start) → lokal verliert dauer_ms auch', () => {
+  resetStore();
+  saveLog([{ id: 1, nutzer: 'Max', typ: 'wachdienst', aktion: 'stop',
+             zeitstempel: '2026-05-01T10:00:00.000Z', dauer_ms: 7200000,
+             updatedAt: '2026-05-01T10:00:00.000Z' }]);
+  // Editor änderte aktion auf start, dauer_ms wurde via delete entfernt
+  const changed = mergeUserEntries([
+    { id: 1, nutzer: 'Max', typ: 'wachdienst', aktion: 'start',
+      zeitstempel: '2026-05-01T08:00:00.000Z',
+      updatedAt: '2026-05-02T10:00:00.000Z' },
+  ]);
+  assert(changed, 'soll true zurückgeben');
+  const log = getLog();
+  assertEqual(log.length, 1);
+  assertEqual(log[0].aktion, 'start', 'aktion wurde aktualisiert');
+  assert(log[0].dauer_ms === undefined, 'dauer_ms wurde entfernt (kein Stale-Wert)');
+  resetStore();
 });
 
 /* ══════════════════════════════════════════════════════════════

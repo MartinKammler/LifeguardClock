@@ -1646,7 +1646,8 @@ function mergeUserEntries(cloudEntries) {
       continue;
     }
     if (ce.updatedAt && (!local.updatedAt || ce.updatedAt > local.updatedAt)) {
-      Object.assign(local, ce);
+      const idx = localLog.entries.indexOf(local);
+      if (idx >= 0) localLog.entries[idx] = ce;  // ref-swap: deletes fields missing in cloud
       updatedCount++;
     }
   }
