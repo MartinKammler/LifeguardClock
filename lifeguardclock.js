@@ -1470,6 +1470,50 @@ function cloudHeaders(cfg, extra) {
     ...extra,
   };
 }
+
+// Low-level PIF PUT with explicit ETag. Pass etag=null for new file (sends If-None-Match: *).
+// Throws on HTTP error. 412 → 'Konflikt – Datei wurde von anderem Gerät geändert'.
+async function davPutJsonWithEtag(url, content, etag, cfg) {
+  const ifHeader = etag
+    ? { 'If-Match': etag }
+    : { 'If-None-Match': '*' };
+  const resp = await fetch(url, {
+    method: 'PUT',
+    headers: { ...cloudHeaders(cfg), ...ifHeader },
+    body: JSON.stringify(content),
+  });
+  if (resp.ok) return;
+  if (resp.status === 412) throw new Error('Konflikt – Datei wurde von anderem Gerät geändert');
+  throw new Error(`PUT ${url}: HTTP ${resp.status}`);
+}
+
+// High-level PIF read-modify-write with retry on 412.
+// mergeFn(existing) returns the new JSON to write. existing is null if file does not exist.
+// On 412: re-reads, calls mergeFn again, retries. After maxRetries: throws.
+async function pifPutWithMerge(url, mergeFn, cfg, opts = {}) {
+  const maxRetries = opts.maxRetries ?? 3;
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    let existing = null;
+    let etag = null;
+    const r = await fetch(url, { headers: cloudHeaders(cfg), cache: 'no-store' });
+    if (r.ok) {
+      existing = await r.json();
+      etag = r.headers.get('ETag');
+    } else if (r.status !== 404) {
+      throw new Error(`Read ${url}: HTTP ${r.status}`);
+    }
+    const newContent = await mergeFn(existing);
+    try {
+      await davPutJsonWithEtag(url, newContent, etag, cfg);
+      return true;
+    } catch (e) {
+      if (e.message.startsWith('Konflikt') && attempt + 1 < maxRetries) continue;
+      throw e;
+    }
+  }
+  throw new Error(`${url}: nach ${maxRetries} Versuchen weiterhin Konflikt`);
+}
+
 async function ensureCloudFolder(cfg) {
   try {
     await fetch(cloudDavBase(cfg), {

@@ -3466,6 +3466,212 @@ await test('Einträge nicht in Zeitreihenfolge → trotzdem korrekt', () => {
   assertEqual(r['wachdienst'].totalMs, 2 * 3600000, 'korrekt auch bei falscher Reihenfolge');
 });
 
+/* ── davPutJsonWithEtag + pifPutWithMerge – 1:1 aus lifeguardclock.js ── */
+async function davPutJsonWithEtag(url, content, etag, cfg) {
+  const ifHeader = etag
+    ? { 'If-Match': etag }
+    : { 'If-None-Match': '*' };
+  const resp = await fetch(url, {
+    method: 'PUT',
+    headers: { ...cloudHeaders(cfg), ...ifHeader },
+    body: JSON.stringify(content),
+  });
+  if (resp.ok) return;
+  if (resp.status === 412) throw new Error('Konflikt – Datei wurde von anderem Gerät geändert');
+  throw new Error(`PUT ${url}: HTTP ${resp.status}`);
+}
+
+async function pifPutWithMerge(url, mergeFn, cfg, opts = {}) {
+  const maxRetries = opts.maxRetries ?? 3;
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    let existing = null;
+    let etag = null;
+    const r = await fetch(url, { headers: cloudHeaders(cfg), cache: 'no-store' });
+    if (r.ok) {
+      existing = await r.json();
+      etag = r.headers.get('ETag');
+    } else if (r.status !== 404) {
+      throw new Error(`Read ${url}: HTTP ${r.status}`);
+    }
+    const newContent = await mergeFn(existing);
+    try {
+      await davPutJsonWithEtag(url, newContent, etag, cfg);
+      return true;
+    } catch (e) {
+      if (e.message.startsWith('Konflikt') && attempt + 1 < maxRetries) continue;
+      throw e;
+    }
+  }
+  throw new Error(`${url}: nach ${maxRetries} Versuchen weiterhin Konflikt`);
+}
+
+/* helper to build mock fetch Response-like objects with headers */
+function mockResp({ ok = true, status = 200, etag = null, json = null }) {
+  return {
+    ok,
+    status,
+    headers: { get: (name) => (name === 'ETag' && etag) ? etag : null },
+    json: async () => json,
+  };
+}
+
+suite('davPutJsonWithEtag + pifPutWithMerge');
+
+await test('pifPutWithMerge: Erfolg beim ersten Versuch', async () => {
+  _testCloudCfg = { url: 'https://cloud.test', user: 'alice', pass: 'secret' };
+  const calls = [];
+  const origFetch = window.fetch;
+  window.fetch = async (url, init) => {
+    calls.push({ method: init?.method || 'GET', url, headers: init?.headers });
+    if (!init?.method || init.method === 'GET') return mockResp({ ok: true, status: 200, etag: '"abc"', json: { entries: [] } });
+    return mockResp({ ok: true, status: 200 });
+  };
+  let mergeCalls = 0;
+  const ok = await pifPutWithMerge('https://cloud.test/x.json', (existing) => {
+    mergeCalls++;
+    return { entries: [{ id: 1 }] };
+  }, _testCloudCfg);
+  window.fetch = origFetch;
+  assert(ok === true, 'soll true zurückgeben');
+  assertEqual(mergeCalls, 1, 'mergeFn 1× aufgerufen');
+  const putCall = calls.find(c => c.method === 'PUT');
+  assert(putCall, 'PUT wurde aufgerufen');
+  assertEqual(putCall.headers['If-Match'], '"abc"', 'If-Match: "abc"');
+});
+
+await test('pifPutWithMerge: Neue Datei (GET 404, PUT mit If-None-Match: *)', async () => {
+  _testCloudCfg = { url: 'https://cloud.test', user: 'alice', pass: 'secret' };
+  let putHeaders = null;
+  const origFetch = window.fetch;
+  window.fetch = async (url, init) => {
+    if (!init?.method || init.method === 'GET') return mockResp({ ok: false, status: 404 });
+    putHeaders = init.headers;
+    return mockResp({ ok: true, status: 201 });
+  };
+  const ok = await pifPutWithMerge('https://cloud.test/new.json', (existing) => {
+    assertEqual(existing, null, 'existing soll null sein bei 404');
+    return { entries: [] };
+  }, _testCloudCfg);
+  window.fetch = origFetch;
+  assert(ok === true);
+  assertEqual(putHeaders['If-None-Match'], '*', 'If-None-Match: *');
+  assert(!putHeaders['If-Match'], 'kein If-Match');
+});
+
+await test('pifPutWithMerge: 412 + Retry erfolgreich', async () => {
+  _testCloudCfg = { url: 'https://cloud.test', user: 'alice', pass: 'secret' };
+  let mergeCalls = 0;
+  let putAttempts = 0;
+  const etags = ['"v1"', '"v2"'];
+  let getCalls = 0;
+  const origFetch = window.fetch;
+  window.fetch = async (url, init) => {
+    if (!init?.method || init.method === 'GET') {
+      return mockResp({ ok: true, status: 200, etag: etags[getCalls++], json: { entries: [] } });
+    }
+    putAttempts++;
+    if (putAttempts === 1) return mockResp({ ok: false, status: 412 });
+    return mockResp({ ok: true, status: 200 });
+  };
+  const ok = await pifPutWithMerge('https://cloud.test/x.json', () => {
+    mergeCalls++;
+    return { entries: [] };
+  }, _testCloudCfg);
+  window.fetch = origFetch;
+  assert(ok === true);
+  assertEqual(mergeCalls, 2, 'mergeFn 2× aufgerufen (1× pro Versuch)');
+  assertEqual(putAttempts, 2, '2 PUT-Versuche');
+});
+
+await test('pifPutWithMerge: 412 nach allen Retries → wirft', async () => {
+  _testCloudCfg = { url: 'https://cloud.test', user: 'alice', pass: 'secret' };
+  const origFetch = window.fetch;
+  window.fetch = async (url, init) => {
+    if (!init?.method || init.method === 'GET') return mockResp({ ok: true, status: 200, etag: '"v"', json: { entries: [] } });
+    return mockResp({ ok: false, status: 412 });
+  };
+  let err = null;
+  try {
+    await pifPutWithMerge('https://cloud.test/x.json', () => ({ entries: [] }), _testCloudCfg, { maxRetries: 2 });
+  } catch (e) { err = e; }
+  window.fetch = origFetch;
+  assertNotNull(err, 'soll Exception werfen');
+});
+
+await test('pifPutWithMerge: maxRetries: 1 → 412 wirft sofort', async () => {
+  _testCloudCfg = { url: 'https://cloud.test', user: 'alice', pass: 'secret' };
+  let putAttempts = 0;
+  const origFetch = window.fetch;
+  window.fetch = async (url, init) => {
+    if (!init?.method || init.method === 'GET') return mockResp({ ok: true, status: 200, etag: '"v"', json: { entries: [] } });
+    putAttempts++;
+    return mockResp({ ok: false, status: 412 });
+  };
+  let err = null;
+  try {
+    await pifPutWithMerge('https://cloud.test/x.json', () => ({ entries: [] }), _testCloudCfg, { maxRetries: 1 });
+  } catch (e) { err = e; }
+  window.fetch = origFetch;
+  assertNotNull(err, 'soll Exception werfen');
+  assertEqual(putAttempts, 1, 'genau 1 PUT-Versuch');
+});
+
+await test('pifPutWithMerge: Server ohne ETag-Header → behandelt wie neue Datei', async () => {
+  _testCloudCfg = { url: 'https://cloud.test', user: 'alice', pass: 'secret' };
+  let putHeaders = null;
+  const origFetch = window.fetch;
+  window.fetch = async (url, init) => {
+    if (!init?.method || init.method === 'GET') return mockResp({ ok: true, status: 200, etag: null, json: { entries: [] } });
+    putHeaders = init.headers;
+    return mockResp({ ok: true, status: 200 });
+  };
+  await pifPutWithMerge('https://cloud.test/x.json', () => ({ entries: [] }), _testCloudCfg);
+  window.fetch = origFetch;
+  assertEqual(putHeaders['If-None-Match'], '*', 'fallback auf If-None-Match: *');
+});
+
+await test('pifPutWithMerge: 5xx beim PUT → wirft Error mit HTTP-Status', async () => {
+  _testCloudCfg = { url: 'https://cloud.test', user: 'alice', pass: 'secret' };
+  const origFetch = window.fetch;
+  window.fetch = async (url, init) => {
+    if (!init?.method || init.method === 'GET') return mockResp({ ok: true, status: 200, etag: '"v"', json: { entries: [] } });
+    return mockResp({ ok: false, status: 503 });
+  };
+  let err = null;
+  try {
+    await pifPutWithMerge('https://cloud.test/x.json', () => ({ entries: [] }), _testCloudCfg);
+  } catch (e) { err = e; }
+  window.fetch = origFetch;
+  assertNotNull(err);
+  assert(err.message.includes('503'), 'Fehlermeldung enthält 503: ' + err.message);
+});
+
+await test('davPutJsonWithEtag: Erfolg mit etag', async () => {
+  _testCloudCfg = { url: 'https://cloud.test', user: 'alice', pass: 'secret' };
+  let putHeaders = null;
+  const origFetch = window.fetch;
+  window.fetch = async (url, init) => {
+    putHeaders = init.headers;
+    return mockResp({ ok: true, status: 200 });
+  };
+  await davPutJsonWithEtag('https://cloud.test/x.json', { entries: [] }, '"abc"', _testCloudCfg);
+  window.fetch = origFetch;
+  assertEqual(putHeaders['If-Match'], '"abc"');
+});
+
+await test('davPutJsonWithEtag: 412 → wirft Konflikt-Error', async () => {
+  _testCloudCfg = { url: 'https://cloud.test', user: 'alice', pass: 'secret' };
+  const origFetch = window.fetch;
+  window.fetch = async () => mockResp({ ok: false, status: 412 });
+  let err = null;
+  try {
+    await davPutJsonWithEtag('https://cloud.test/x.json', { entries: [] }, '"v"', _testCloudCfg);
+  } catch (e) { err = e; }
+  window.fetch = origFetch;
+  assertNotNull(err);
+  assert(err.message.startsWith('Konflikt'), 'Fehlermeldung startet mit "Konflikt": ' + err.message);
+});
+
 /* ══════════════════════════════════════════════════════════════
    Auswertung
 ══════════════════════════════════════════════════════════════ */
