@@ -314,6 +314,20 @@ async function davPutJsonWithEtag(url, content, etag, creds) {
   throw new Error(`PUT ${url}: HTTP ${resp.status}`);
 }
 
+// Unconditional PUT (no If-Match, no If-None-Match) — for rollback paths only.
+// DO NOT use for regular sync writes; ETag protection should always be preferred.
+async function davPutJsonForce(url, content, creds) {
+  const resp = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: cloudAuth(creds),
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(content),
+  });
+  if (!resp.ok) throw new Error(`Force PUT ${url}: HTTP ${resp.status}`);
+}
+
 async function pifPutWithMerge(url, mergeFn, creds, opts = {}) {
   const maxRetries = opts.maxRetries ?? 3;
   for (let attempt = 0; attempt < maxRetries; attempt++) {
@@ -707,21 +721,61 @@ async function runMonthCleanupCloud() {
       )) return;
     }
 
+    // ── Backup-Snapshot vor dem Schreiben anlegen ──
+    const ts = new Date();
+    const stamp = `${ts.getFullYear()}${String(ts.getMonth()+1).padStart(2,'0')}${String(ts.getDate()).padStart(2,'0')}_${String(ts.getHours()).padStart(2,'0')}${String(ts.getMinutes()).padStart(2,'0')}${String(ts.getSeconds()).padStart(2,'0')}`;
+    const backupName = `lgc_backup_${stamp}.json`;
+    const backupFolder = `${base}/cleanup_backups`;
+    const backupUrl = `${backupFolder}/${backupName}`;
+    await fetch(backupFolder, { method: 'MKCOL', headers: { Authorization: auth } }).catch(() => {});
+    const backupData = {
+      version: 1,
+      createdAt: new Date().toISOString(),
+      sourcePifs: Object.fromEntries(
+        Object.keys(pifMap).map(href => [href, { etag: pifEtags[href] || null, pif: pifMap[href] }])
+      ),
+    };
+    try {
+      await davPutJsonWithEtag(backupUrl, backupData, null, creds);
+    } catch (e) {
+      showToast(`Backup-Datei konnte nicht angelegt werden — Cleanup abgebrochen (${e.message})`);
+      return;
+    }
+
+    // ── PUT-Phase mit Tracking & Rollback ──
+    const writtenModified = [];
+    const writtenNew = [];
     try {
       for (const [href, pif] of Object.entries(modifiedPifs)) {
         const url = IS_PROXY ? href : creds.url.trim().replace(/\/$/, '') + (href.startsWith('/') ? href : '/' + href);
         await davPutJsonWithEtag(url, buildPifOutput(pif), pifEtags[href] || null, creds);
+        writtenModified.push({ href, url });
       }
       for (const [filename, pif] of Object.entries(newPifs)) {
-        // newPifs are created from scratch → If-None-Match: * (no ETag)
-        await davPutJsonWithEtag(`${base}/${filename}`, buildPifOutput(pif), null, creds);
+        const url = `${base}/${filename}`;
+        await davPutJsonWithEtag(url, buildPifOutput(pif), null, creds);
+        writtenNew.push({ filename, url });
       }
-    } catch (e) {
-      if (e.code === 'ETAG_CONFLICT') {
-        showToast('Bereinigung abgebrochen — anderes Gerät hat parallel geschrieben. Bitte erneut versuchen.');
-        return;
+    } catch (writeErr) {
+      // Rollback: bereits geschriebene Files auf Backup-Stand zurücksetzen
+      let restoreFailures = 0;
+      for (const { href, url } of writtenModified) {
+        const original = backupData.sourcePifs[href]?.pif;
+        if (!original) { restoreFailures++; continue; }
+        try { await davPutJsonForce(url, original, creds); }
+        catch { restoreFailures++; }
       }
-      throw e;
+      for (const { url } of writtenNew) {
+        try {
+          await fetch(url, { method: 'DELETE', headers: { Authorization: auth } });
+        } catch { restoreFailures++; }
+      }
+      if (restoreFailures === 0) {
+        showToast(`Bereinigung fehlgeschlagen (${writeErr.message}) — Stand vor Cleanup wiederhergestellt`);
+      } else {
+        showToast(`Bereinigung fehlgeschlagen — Wiederherstellung unvollständig (${restoreFailures} Datei(en)). Backup: cleanup_backups/${backupName}`);
+      }
+      return;
     }
 
     const parts = [];

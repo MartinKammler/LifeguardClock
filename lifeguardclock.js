@@ -1492,6 +1492,17 @@ async function davPutJsonWithEtag(url, content, etag, cfg) {
   throw new Error(`PUT ${url}: HTTP ${resp.status}`);
 }
 
+// Unconditional PUT (no If-Match, no If-None-Match) — for rollback paths only.
+// DO NOT use for regular sync writes; ETag protection should always be preferred.
+async function davPutJsonForce(url, content, cfg) {
+  const resp = await fetch(url, {
+    method: 'PUT',
+    headers: cloudHeaders(cfg),
+    body: JSON.stringify(content),
+  });
+  if (!resp.ok) throw new Error(`Force PUT ${url}: HTTP ${resp.status}`);
+}
+
 // High-level PIF read-modify-write with retry on 412.
 // mergeFn(existing) returns the new JSON to write. existing is null if file does not exist.
 // On 412: re-reads, calls mergeFn again, retries. After maxRetries: throws enriched error.
