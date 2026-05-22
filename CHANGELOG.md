@@ -4,6 +4,26 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.2.10] – 2026-05-22
+
+### Behoben
+
+- **Editor: Speichern schlägt nicht mehr bei gesperrter Datei fehl** (`editor-app.js`):
+  `saveToCloud`, `savePifHrefs` und `pifPutWithMerge` laufen bei HTTP 423 (FileLocked)
+  jetzt bis zu 4-mal mit 1,5 s Pause nach, bevor sie aufgeben. Damit übersteht der
+  Editor kurze Sperren durch gleichzeitige Sync-Clients (Tablet-Hintergrund-Sync,
+  Nextcloud-Desktop-Client) ohne Fehlermeldung.
+
+### Service Worker
+
+- `CACHE_NAME` auf `lgc-shell-v35` erhöht.
+
+### Version
+
+- `APP_VERSION = '1.2.10'`
+
+---
+
 ## [1.2.9] – 2026-05-22
 
 ### Behoben

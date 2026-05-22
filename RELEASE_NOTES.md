@@ -1,49 +1,62 @@
-# Release Notes – LifeguardClock v1.2.9
+# Release Notes – LifeguardClock v1.2.10
 
-## Admin-Passwort-Sperre persistiert über Seitenreload
+## Editor: Speichern übersteht kurzfristige Datei-Locks
 
 ---
 
 ## Überblick
 
-Nach 3 falschen Admin-Passwort-Eingaben wurde die 5-Minuten-Sperre nur im
-Arbeitsspeicher gehalten. Ein einfaches Neuladen der Seite (F5 oder
-Tab-Schließen/Öffnen) setzte die Sperre zurück — die Rate-Limiting-Logik
-war damit wirkungslos gegen einen Angreifer mit Tablet-Zugang.
+Beim Speichern im Editor (`editor.html`) schlug ein `saveToCloud`-PUT sofort
+fehl, wenn gerade ein anderer Sync-Client (Tablet-Hintergrund-Sync alle 5 min,
+Nextcloud-Desktop-Client) die gleiche PIF-Datei lesend geöffnet hatte.
+Der Server antwortete mit HTTP 423 (FileLocked) und der Editor meldete
+„Speichern fehlgeschlagen".
 
-Die Sperre wird nun in localStorage gespeichert und beim Laden
-wiederhergestellt. Abgelaufene Einträge werden beim Start automatisch
-bereinigt.
+Mit Redis als Locking-Backend (statt dem früheren DB-Advisory-Locking) ist
+dieses Verhalten jetzt korrekt und vorhersehbar. Der Editor muss diese
+Kurzsperren selbst abfangen.
 
 ---
 
 ## Änderungen im Detail
 
-### `lifeguardclock.js`
+### `editor-app.js`
 
-**Neuer Schlüssel:** `lgc_admin_pw_lock` (localStorage)
-
-**Initialisierung** (statt `let _adminPwLockUntil = 0`):
+**Neuer Helper:**
 ```js
-const ADMIN_PW_LOCK_KEY = 'lgc_admin_pw_lock';
-let _adminPwLockUntil = (() => {
-  const stored = parseInt(localStorage.getItem(ADMIN_PW_LOCK_KEY) || '0', 10);
-  const val = isNaN(stored) ? 0 : stored;
-  if (val > 0 && val <= Date.now()) { localStorage.removeItem(ADMIN_PW_LOCK_KEY); return 0; }
-  return val;
-})();
+const _sleep = ms => new Promise(r => setTimeout(r, ms));
 ```
 
-**Bei Sperrung:** `localStorage.setItem(ADMIN_PW_LOCK_KEY, String(_adminPwLockUntil))`
+**`davPutJsonWithEtag`** – 423 wirft jetzt einen typisierten Fehler:
+```js
+if (resp.status === 423) {
+  throw Object.assign(new Error('Datei gesperrt'), { code: 'FILE_LOCKED' });
+}
+```
 
-**Bei erfolgreichem Login:** `localStorage.removeItem(ADMIN_PW_LOCK_KEY)` + `_adminPwLockUntil = 0`
+**`pifPutWithMerge`** – Retry bei FILE_LOCKED (1,5 s Pause vor nächstem Versuch):
+```js
+if (e.code === 'ETAG_CONFLICT' || e.code === 'FILE_LOCKED') {
+  if (attempt + 1 < maxRetries) {
+    if (e.code === 'FILE_LOCKED') await _sleep(1500);
+    continue;
+  }
+  ...
+}
+```
 
-### Nicht geändert (CSP)
+**`saveToCloud`** – bis zu 4 Versuche mit 1,5 s Pause bei 423:
+```js
+for (let attempt = 0; attempt < 4; attempt++) {
+  if (attempt > 0) await _sleep(1500);
+  const r = await fetch(cloudFileUrl, { method: 'PUT', headers, body });
+  if (r.ok)             { lastErr = null; break; }
+  if (r.status === 423) { lastErr = new Error('HTTP 423 – Datei gesperrt'); continue; }
+  throw new Error(`HTTP ${r.status}`);
+}
+```
 
-`object-src 'none'` und `base-uri 'none'` waren bereits in allen vier
-produktiven HTML-Dateien vorhanden. `frame-ancestors` ist nur über
-HTTP-Response-Header wirksam (Meta-CSP ignoriert diese Direktive) und
-wird daher nicht in den HTML-Dateien ergänzt.
+**`savePifHrefs`** – gleiche Retry-Logik für Validierungs-Fixes.
 
 ---
 
@@ -55,8 +68,8 @@ wird daher nicht in den HTML-Dateien ergänzt.
 
 ## Service Worker
 
-- `CACHE_NAME` auf `lgc-shell-v34` erhöht.
+- `CACHE_NAME` auf `lgc-shell-v35` erhöht.
 
 ## Version
 
-- `APP_VERSION = '1.2.9'`
+- `APP_VERSION = '1.2.10'`

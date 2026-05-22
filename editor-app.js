@@ -126,6 +126,7 @@ function populateTypSelect() {
 
 // ─── Utils ────────────────────────────────────────────────────────────────────
 function genId() { return Date.now() + Math.random(); }
+const _sleep = ms => new Promise(r => setTimeout(r, ms));
 let _editorToastTimer = null;
 function showToast(msg) {
   const el = document.getElementById('toast');
@@ -327,6 +328,9 @@ async function davPutJsonWithEtag(url, content, etag, creds) {
       { code: 'ETAG_CONFLICT' }
     );
   }
+  if (resp.status === 423) {
+    throw Object.assign(new Error('Datei gesperrt'), { code: 'FILE_LOCKED' });
+  }
   throw new Error(`PUT ${url}: HTTP ${resp.status}`);
 }
 
@@ -361,9 +365,12 @@ async function pifPutWithMerge(url, mergeFn, creds, opts = {}) {
       await davPutJsonWithEtag(url, newContent, etag, creds);
       return true;
     } catch (e) {
-      if (e.code === 'ETAG_CONFLICT') {
-        if (attempt + 1 < maxRetries) continue;
-        throw new Error(`${url}: nach ${maxRetries} Versuchen weiterhin Konflikt`);
+      if (e.code === 'ETAG_CONFLICT' || e.code === 'FILE_LOCKED') {
+        if (attempt + 1 < maxRetries) {
+          if (e.code === 'FILE_LOCKED') await _sleep(1500);
+          continue;
+        }
+        throw new Error(`${url}: nach ${maxRetries} Versuchen weiterhin ${e.code === 'FILE_LOCKED' ? 'gesperrt' : 'Konflikt'}`);
       }
       throw e;
     }
@@ -501,12 +508,17 @@ async function saveToCloud() {
   try {
     const out = { ...logData, exported: new Date().toISOString(), count: logData.log.length };
     if (cloudIsPIF) { out.entries = out.log; delete out.log; }
-    const r = await fetch(cloudFileUrl, {
-      method: 'PUT',
-      headers: { Authorization: cloudAuth(creds), 'Content-Type': 'application/json' },
-      body: JSON.stringify(out, null, 2),
-    });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const body    = JSON.stringify(out, null, 2);
+    const headers = { Authorization: cloudAuth(creds), 'Content-Type': 'application/json' };
+    let lastErr;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (attempt > 0) await _sleep(1500);
+      const r = await fetch(cloudFileUrl, { method: 'PUT', headers, body });
+      if (r.ok)           { lastErr = null; break; }
+      if (r.status === 423) { lastErr = new Error('HTTP 423 – Datei gesperrt'); continue; }
+      throw new Error(`HTTP ${r.status}`);
+    }
+    if (lastErr) throw lastErr;
     cloudDirty = false;
     syncCloudSaveBtn();
   } catch(e) {
@@ -1197,14 +1209,20 @@ function applyDeleteFix(issue) {
 async function savePifHrefs(hrefs) {
   const creds = getCloudCreds();
   if (!creds) throw new Error('Keine Cloud-Zugangsdaten');
-  await Promise.all([...new Set(hrefs)].map(href => {
+  await Promise.all([...new Set(hrefs)].map(async href => {
     const pif = validationPifCache[href];
     const out = { ...pif, exported: new Date().toISOString(), count: pif.entries.length };
-    return fetch(href, {
-      method: 'PUT',
-      headers: { Authorization: cloudAuth(creds), 'Content-Type': 'application/json' },
-      body: JSON.stringify(out, null, 2),
-    }).then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); });
+    const body    = JSON.stringify(out, null, 2);
+    const headers = { Authorization: cloudAuth(creds), 'Content-Type': 'application/json' };
+    let lastErr;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (attempt > 0) await _sleep(1500);
+      const r = await fetch(href, { method: 'PUT', headers, body });
+      if (r.ok)             { lastErr = null; break; }
+      if (r.status === 423) { lastErr = new Error(`HTTP 423 – Datei gesperrt`); continue; }
+      throw new Error(`HTTP ${r.status}`);
+    }
+    if (lastErr) throw lastErr;
   }));
 }
 
