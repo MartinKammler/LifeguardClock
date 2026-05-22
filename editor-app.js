@@ -681,6 +681,9 @@ async function runMonthCleanupCloud() {
       } catch {}
     }));
 
+    // Snapshot of original PIFs BEFORE any cleanup mutation — backup uses this.
+    const pifMapOriginal = { ...pifMap };
+
     const cleanedByShortPair = {};
     const removedPairLines = [];
     let totalRemoved = 0;
@@ -732,7 +735,7 @@ async function runMonthCleanupCloud() {
       version: 1,
       createdAt: new Date().toISOString(),
       sourcePifs: Object.fromEntries(
-        Object.keys(pifMap).map(href => [href, { etag: pifEtags[href] || null, pif: pifMap[href] }])
+        Object.keys(pifMapOriginal).map(href => [href, { etag: pifEtags[href] || null, pif: pifMapOriginal[href] }])
       ),
     };
     try {
@@ -767,7 +770,9 @@ async function runMonthCleanupCloud() {
       }
       for (const { url } of writtenNew) {
         try {
-          await fetch(url, { method: 'DELETE', headers: { Authorization: auth } });
+          const r = await fetch(url, { method: 'DELETE', headers: { Authorization: auth } });
+          // 404 is treated as success — file already absent is the desired post-rollback state
+          if (!r.ok && r.status !== 404) restoreFailures++;
         } catch { restoreFailures++; }
       }
       if (restoreFailures === 0) {
