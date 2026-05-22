@@ -4,6 +4,58 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.2.8] – 2026-05-22
+
+### Behoben
+
+- **Monatszuordnung verwendet jetzt den logischen lokalen Tag statt UTC** (`lifeguardclock.js`, `editor-app.js`):
+  Stempel kurz nach Mitternacht (lokal 22:00–04:00 in DE/CEST) landeten bisher
+  im UTC-Monat statt im logischen lokalen Monat. Beispiel: Stempel um lokal
+  `01.06. 00:30` (UTC `31.05. 22:30`) wurde dem Mai zugeordnet. Mit
+  `CONFIG.dayBoundaryHour = 4` ist es jetzt korrekt der 31.05. logisch (Vortag).
+  Der `pushUserPif`-Filter, alle 6 `monthFromIso`-Aufrufer im Editor und die
+  Validierungs-Tagesgrenze in `buildValidationIssues` (vorher hardcoded
+  `DAY_BOUNDARY = 4` + UTC-Slice — doppelter Bug) nutzen jetzt einheitliche
+  Helper.
+
+### Hinzugefügt
+
+- **Neue Helper `logicalDayFromIso(iso, dayBoundaryHour)` und `logicalMonthFromIso(iso, dayBoundaryHour)`**
+  (`lifeguardclock.js`, `editor-app.js`): zentrale Logik für die lokale
+  Tag/Monat-Zuordnung mit Tagesgrenzen-Berücksichtigung. ISO-Strings werden in
+  lokale Komponenten zerlegt, vor `dayBoundaryHour` gelten zum Vortag. 8 neue
+  Unit-Tests in `tests/test_LifeguardClock.html` decken Mittags-Stempel,
+  Boundary-Edge-Cases (03:30 vs. 04:00), Monatswechsel zu Mitternacht,
+  deaktivierte Boundary (=0) und ungültige Inputs ab.
+
+### Geändert
+
+- **`monthFromIso(iso)` entfernt** (`editor-app.js`): die buggy UTC-basierte
+  Funktion wurde gelöscht. Alle 6 Aufrufer migriert auf `logicalMonthFromIso`.
+
+### Tests
+
+- **`tests/test_editor.html` Inline-Copies aktualisiert**: die "1:1 kopierten"
+  Editor-Helper im Test-File wurden auf die neue Logik umgestellt — sonst hätten
+  die Tests den alten (buggy) UTC-Slice gegen sich selbst getestet.
+
+### Bekannte Einschränkungen (nicht in Scope)
+
+- **`dashboard-app.js:entryLogicalDay`** hat eine eigene, funktional korrekte Kopie
+  derselben Logik. Konsolidierung in einen geteilten Helper bleibt für ein
+  späteres Release. (Dashboard zeigt schon den richtigen logischen Tag — also
+  kein Bug.)
+- **Bestehende Daten in falschen Monats-PIFs** werden durch die nächste
+  Monatsbereinigung automatisch verschoben (Cross-Month-Move-Logik gibt es seit
+  früheren Releases).
+
+### Version
+
+- `APP_VERSION` auf `'1.2.8'` gesetzt.
+- `CACHE_NAME` auf `lgc-shell-v33` erhöht.
+
+---
+
 ## [1.2.7] – 2026-05-22
 
 ### Hinzugefügt

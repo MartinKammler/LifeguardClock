@@ -1,121 +1,115 @@
-# Release Notes – LifeguardClock v1.2.7
+# Release Notes – LifeguardClock v1.2.8
 
-## Editor-Korrekturen propagieren + Monatsbereinigung mit Backup
+## Monatszuordnung über logischen lokalen Tag (Mitternachts-Bug behoben)
 
 ---
 
 ## Überblick
 
-Zwei datenintegritätskritische Verbesserungen:
+Stempel kurz nach Mitternacht (lokal etwa 22:00–04:00 in DE/CEST) wurden bisher
+falsch zugeordnet — dem UTC-Monat statt dem logischen lokalen Monat. Konkret:
 
-1. **Editor-Korrekturen kommen jetzt auf den Tablets an.** Wenn der Editor einen
-   Eintrag verändert (Zeitstempel-Korrektur, Aktion-Wechsel, Validierungs-Quickfix),
-   markiert er ihn mit `updatedAt`. Tablets übernehmen die Korrektur beim nächsten
-   Cloud-Sync. Bisher: ID schon lokal vorhanden → Cloud-Update wurde still ignoriert.
+- Stempel um lokal `01.06. 00:30` (UTC `31.05. 22:30`) landete im Mai-PIF
+- Editor-Validierung hatte denselben Bug doppelt (UTC-Slice + hardcoded
+  Tagesgrenze=4)
 
-2. **Monatsbereinigung ist jetzt atomar.** Vor jedem Cleanup wird ein Backup-Snapshot
-   aller PIFs in einen `cleanup_backups/`-Ordner geladen. Schlägt ein Schreibvorgang
-   fehl, wird der vorherige Stand automatisch wiederhergestellt — entweder vollständig
-   oder mit klarem Hinweis auf das Backup-File für manuelle Wiederherstellung.
+Mit `CONFIG.dayBoundaryHour = 4` (Standard) gilt jetzt: alles vor lokal 04:00
+zählt zum Vortag — sowohl für die PIF-Monatszuordnung als auch für die
+Editor-Validierung.
 
 ---
 
 ## Änderungen im Detail
 
-### `updatedAt`-Propagation
+### Neue Helper
 
-**Neues optionales Feld pro Eintrag:**
-
-```json
-{
-  "id": "abc",
-  "nutzer": "Max",
-  "typ": "wachdienst",
-  "aktion": "start",
-  "zeitstempel": "2026-05-21T10:00:00.000Z",
-  "updatedAt": "2026-05-22T08:15:00.000Z"
-}
+```js
+logicalDayFromIso(iso, dayBoundaryHour?)    → '2026-05-31' (lokal, mit Boundary)
+logicalMonthFromIso(iso, dayBoundaryHour?)  → '2026-05'
 ```
 
-Der Editor setzt `updatedAt` automatisch bei jeder In-Place-Mutation eines bestehenden
-Eintrags (5 Code-Stellen):
+- Lokale Zeit-Komponenten (NICHT `toISOString` — das wäre wieder UTC)
+- Vor `dayBoundaryHour` zum Vortag
+- Optionaler Parameter erleichtert Testen
+- 1:1-Copy in `lifeguardclock.js` und `editor-app.js` (separate Module)
 
-- `applyOrphanStopFix` (`dauer_ms`-Recalc bei verwaistem Stop)
-- `applyShortPairFix` (Zeitstempel-Korrektur bei Kurzpaar)
-- Modal-Edit (Nutzer/Typ/Aktion/Zeitstempel ändern)
-- Paired-Stop-Recalc (wenn ein Start-Zeitstempel geändert wird, bekommt der gepaarte
-  Stop einen neuen `dauer_ms` + `updatedAt`)
+### Migrierte Stellen
 
-**Neue `mergeUserEntries`-Logik:**
+**`lifeguardclock.js:pushUserPif`** — Filter umgestellt von:
+```js
+.filter(e => ... && e.zeitstempel?.startsWith(month))
+```
+auf:
+```js
+.filter(e => ... && logicalMonthFromIso(e.zeitstempel) === month)
+```
 
-| Cloud `updatedAt` | Lokal `updatedAt` | Vergleich | Aktion |
-|---|---|---|---|
-| gesetzt | nicht gesetzt | — | Cloud gewinnt, lokal ersetzen |
-| gesetzt | gesetzt | Cloud > lokal | Cloud gewinnt, lokal ersetzen |
-| gesetzt | gesetzt | Cloud ≤ lokal | lokal bleibt |
-| nicht gesetzt | gesetzt oder nicht | — | lokal bleibt |
+**`editor-app.js`** — `monthFromIso` komplett entfernt, alle 6 Aufrufer auf
+`logicalMonthFromIso` umgestellt:
+- `analyzeCrossMonthEntries` (3 Stellen)
+- `addPair` (2 Stellen)
+- `addSingle` (1 Stelle)
 
-Das Replace nutzt Ref-Swap (`array[idx] = cloudEntry`) statt `Object.assign` — dadurch
-werden auch Felder gelöscht, die der Editor entfernt hat (z.B. `dauer_ms` nach
-Aktion-Wechsel von Stop auf Start).
+**`editor-app.js:buildValidationIssues`** — interne `logicalDay`-Funktion und
+hardcoded `DAY_BOUNDARY = 4` entfernt. Die 4 internen Aufrufer nutzen jetzt den
+globalen `logicalDayFromIso`. Vorher: derselbe UTC-Bug doppelt — einmal in der
+Tagesgrenze, einmal im `d.toISOString().slice(0, 10)` für die Rückgabe.
 
-**Backward-Compat:** Einträge ohne `updatedAt` funktionieren wie bisher. Keine
-Migration nötig.
+### Tests
 
-### Monatsbereinigung mit Backup & Rollback
+- **8 neue Tests** in `tests/test_LifeguardClock.html` Suite
+  `logicalDayFromIso / logicalMonthFromIso`:
+  - Mittags-Stempel (Kalendertag = logischer Tag)
+  - 03:30 mit boundary=4 → Vortag
+  - 04:00 mit boundary=4 → Kalendertag (Boundary genau erreicht)
+  - Monatswechsel zu Mitternacht (01.06. 00:30 → logisch 31.05.)
+  - boundary=0 (Tagesgrenze deaktiviert)
+  - Leerer Input (`null`, `undefined`, `''`)
+  - Ungültiger ISO-String
+  - Identität `logicalMonthFromIso === logicalDayFromIso.slice(0,7)`
 
-**Ablauf in `runMonthCleanupCloud`:**
+- **Zeitzonen-unabhängige Test-Konstruktion** via `localIso(year, month, day, hour, min)` —
+  Tests laufen deterministisch in jeder Browser-Zeitzone.
 
-1. PROPFIND + GET aller PIFs (mit ETag-Erfassung wie in v1.2.6)
-2. **NEU: Snapshot aller PIFs in `pifMapOriginal` vor jeder Mutation**
-3. Cleanup-Analyse (Kurzpaare, Cross-Month-Moves, Anwesenheits-Blöcke)
-4. **NEU: Backup-PUT** in `cleanup_backups/lgc_backup_YYYYMMDD_HHMMSS.json` —
-   enthält für jedes PIF den Original-Inhalt + ETag
-5. Schreibvorgänge der bereinigten PIFs (sequentiell, ETag-geschützt)
-6. **Bei Erfolg:** Backup-Datei bleibt für späteren Reference in der Cloud
-7. **Bei Fehler:** Automatischer Rollback
-   - Bereits modifizierte PIFs: force-PUT auf Backup-Stand
-   - Neu erstellte PIFs (z.B. aus Cross-Month-Move): DELETE
-   - Failure-Counter unterscheidet sauberen vs. teilweisen Restore
-   - Toast: "Bereinigung fehlgeschlagen — Stand vor Cleanup wiederhergestellt"
-     bzw. "...Wiederherstellung unvollständig (N Datei(en)). Backup: ..."
+- **`tests/test_editor.html`** Inline-Copies aktualisiert: die "1:1 kopierten"
+  Editor-Helfer im Test-File wurden mit migriert. Vorher hätten die Tests den
+  alten UTC-Slice-Bug gegen sich selbst getestet.
 
-### Bekannte Einschränkungen (bewusst nicht in Scope)
+### Behobener Latent-Bug
 
-- **Löschungs-Propagation:** Wenn der Editor einen Eintrag komplett löscht, fehlt er
-  zwar in der Cloud-PIF, bleibt aber auf Tablets im lokalen Log liegen. Saubere Lösung
-  bräuchte Tombstones (`_deleted`-Marker im PIF-Format). Separates Thema.
-- **Backup-Retention:** Backups akkumulieren in `cleanup_backups/`. Manuelle
-  Bereinigung im Cloud-File-Manager bei Bedarf (~12 Files/Jahr bei monatlichem Cleanup).
-- **Race beim Rollback:** Wenn zwischen Cleanup-Start und Rollback ein anderes Gerät
-  in eine modifizierte PIF stempelt, überschreibt der Rollback diesen Stempel.
-  Akzeptiert: definierter Pre-Cleanup-Zustand > zufälliger Mischzustand.
+Während der Implementierung wurde ein Operator-Präzedenz-Bug in der
+Boundary-Fallback-Chain gefunden: bei `CONFIG === undefined` (literal undefined,
+nicht "nicht deklariert") wäre `boundary === false` herausgekommen statt der
+gewünschten `4`. Realistisch nur, wenn `config.js` komplett fehlschlägt — sauberer
+Fix mit Zwischenvariable `cfgBoundary` jetzt drin.
 
 ---
 
-## Tests
+## Datenmigration
 
-8 neue Tests in `tests/test_LifeguardClock.html` Suite `mergeUserEntries (updatedAt)`:
+**Keine.** Bestehende Daten in falschen Monats-PIFs (Mitternachts-Stempel aus
+früheren Versionen) werden automatisch durch die nächste Monatsbereinigung in
+die richtigen Monats-PIFs verschoben. Die Cross-Month-Move-Logik dafür existiert
+seit längerem im Editor.
 
-1. Cloud-Eintrag mit neuerem `updatedAt` ersetzt lokalen
-2. Cloud ohne `updatedAt`, lokal ohne — lokal bleibt (Status quo)
-3. Cloud ohne `updatedAt`, lokal mit — lokal bleibt (Editor war später)
-4. Beide haben `updatedAt`, Cloud älter — lokal bleibt
-5. Beide haben gleiches `updatedAt` — idempotent
-6. Neue ID aus Cloud — angehängt wie bisher
-7. Mischung neu + updated + unverändert — alle Pfade korrekt
-8. **Cloud löscht `dauer_ms` (aktion stop→start)** — lokal verliert `dauer_ms` auch
-   (Regression-Test für die Ref-Swap-Implementierung)
+---
 
-Keine automatisierten Tests für die Cleanup-Backup-Logik (bewusste Trade-off-Entscheidung
-in der Spec — Cleanup ist eine manuelle Operation, fetch-mock-Aufwand vs. Risiko).
+## Nicht in Scope
+
+- **`dashboard-app.js:entryLogicalDay`** — Dashboard hat eigene, funktional
+  korrekte Kopie der Helper-Logik. Keine Konsolidierung in v1.2.8 (würde
+  funktionierenden Code anfassen ohne Bug zu fixen — Risiko ohne Mehrwert).
+- **Integration-Tests für `pushUserPif`** mit Cross-Month-Szenario — würde
+  localStorage + Fetch-Mock-Scaffolding brauchen, das aktuell nicht existiert.
+  Helper-Unit-Tests decken die Kernlogik ab, der `.filter()`-Aufruf in
+  `pushUserPif` ist trivial korrekt.
 
 ---
 
 ## Service Worker
 
-- `CACHE_NAME` auf `lgc-shell-v32` erhöht.
+- `CACHE_NAME` auf `lgc-shell-v33` erhöht.
 
 ## Version
 
-- `APP_VERSION = '1.2.7'`
+- `APP_VERSION = '1.2.8'`
