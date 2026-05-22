@@ -281,6 +281,57 @@ function cloudAuth(creds) {
   return 'Basic ' + btoa(unescape(encodeURIComponent(creds.user + ':' + creds.pass)));
 }
 
+// Mirror of pifPutWithMerge from lifeguardclock.js, using cloudAuth(creds) for the editor's
+// credentials shape. Identical logic.
+async function davPutJsonWithEtag(url, content, etag, creds) {
+  const ifHeader = etag
+    ? { 'If-Match': etag }
+    : { 'If-None-Match': '*' };
+  const resp = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: cloudAuth(creds),
+      'Content-Type': 'application/json',
+      ...ifHeader,
+    },
+    body: JSON.stringify(content),
+  });
+  if (resp.ok) return;
+  if (resp.status === 412) {
+    throw Object.assign(
+      new Error('Konflikt – Datei wurde von anderem Gerät geändert'),
+      { code: 'ETAG_CONFLICT' }
+    );
+  }
+  throw new Error(`PUT ${url}: HTTP ${resp.status}`);
+}
+
+async function pifPutWithMerge(url, mergeFn, creds, opts = {}) {
+  const maxRetries = opts.maxRetries ?? 3;
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    let existing = null;
+    let etag = null;
+    const r = await fetch(url, { headers: { Authorization: cloudAuth(creds) }, cache: 'no-store' });
+    if (r.ok) {
+      existing = await r.json();
+      etag = r.headers.get('ETag');
+    } else if (r.status !== 404) {
+      throw new Error(`Read ${url}: HTTP ${r.status}`);
+    }
+    const newContent = await mergeFn(existing);
+    try {
+      await davPutJsonWithEtag(url, newContent, etag, creds);
+      return true;
+    } catch (e) {
+      if (e.code === 'ETAG_CONFLICT') {
+        if (attempt + 1 < maxRetries) continue;
+        throw new Error(`${url}: nach ${maxRetries} Versuchen weiterhin Konflikt`);
+      }
+      throw e;
+    }
+  }
+}
+
 function syncCloudSaveBtn() {
   const btn = document.getElementById('btn-cloud-save');
   const ind = document.getElementById('hdr-cloud-file');
@@ -1426,27 +1477,14 @@ function addPair(nutzer, typ, vonIso, bisIso) {
 // Holt einen Monats-PIF aus der Cloud (erstellt ihn falls nicht vorhanden) und fügt Einträge hinzu.
 async function _saveEntriesToCloudPif(userId, month, entries, creds) {
   const base = cloudDavBase(creds);
-  const auth = cloudAuth(creds);
   const url  = `${base}/lgc_pif_${userId}_${month}.json`;
-
-  let pif;
-  const r = await fetch(url, { headers: { Authorization: auth }, cache: 'no-store' });
-  if (r.ok) {
-    pif = await r.json();
-    if (!Array.isArray(pif.entries)) pif.entries = [];
-    pif.entries.push(...entries);
-  } else if (r.status === 404) {
-    pif = { version: 1, userId, month, entries };
-  } else {
-    throw new Error(`HTTP ${r.status}`);
-  }
-
-  const putR = await fetch(url, {
-    method: 'PUT',
-    headers: { Authorization: auth, 'Content-Type': 'application/json' },
-    body: JSON.stringify(buildPifOutput(pif), null, 2),
-  });
-  if (!putR.ok) throw new Error(`PUT HTTP ${putR.status}`);
+  await pifPutWithMerge(url, (existing) => {
+    const cloudEntries = Array.isArray(existing?.entries) ? existing.entries : [];
+    const ids = new Set(cloudEntries.map(e => String(e.id)));
+    const newEntries = entries.filter(e => !ids.has(String(e.id)));
+    const base = existing ?? { version: 1, userId, month };
+    return buildPifOutput({ ...base, entries: [...cloudEntries, ...newEntries] });
+  }, creds);
 }
 
 function addSingle(nutzer, typ, aktion, zeitstempel) {
