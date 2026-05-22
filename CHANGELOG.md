@@ -4,6 +4,48 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.2.7] – 2026-05-22
+
+### Hinzugefügt
+
+- **Editor-Korrekturen propagieren über `updatedAt`** (`editor-app.js`, `lifeguardclock.js`):
+  Wenn der Editor einen Eintrag in-place verändert (Zeitstempel/Typ/Aktion-Korrektur,
+  Validierungs-Quickfixes), wird jetzt `entry.updatedAt = <ISO>` gesetzt. Tablets prüfen
+  beim Cloud-Sync via `mergeUserEntries` zusätzlich zur ID auch `updatedAt` — Cloud-Version
+  mit neuerem Timestamp ersetzt die lokale Kopie. Bisher: ID-Match → Cloud-Eintrag still
+  ignoriert, Editor-Korrekturen kamen nie auf den Tablets an.
+
+- **Monatsbereinigung mit automatischem Backup & Rollback** (`editor-app.js`):
+  Vor dem Schreiben legt `runMonthCleanupCloud` ein Backup-Snapshot aller betroffenen
+  PIFs unter `cleanup_backups/lgc_backup_YYYYMMDD_HHMMSS.json` an. Schlägt anschließend
+  irgendein Schreibvorgang fehl (412, 5xx, Netzwerkfehler), wird automatisch der
+  vorherige Stand wiederhergestellt: modifizierte PIFs per force-PUT, neu erstellte
+  PIFs per DELETE. Toast unterscheidet zwischen sauberem Rollback und Teilfehlern
+  (gibt im Fehlerfall den Backup-Dateinamen aus).
+
+  Neue interne Helper: `markEntryUpdated(entry)` im Editor; `davPutJsonForce(...)` in
+  beiden Files (für Rollback-Pfade, unconditional PUT ohne ETag-Prüfung).
+
+### Geändert
+
+- **`mergeUserEntries` nutzt Ref-Swap statt Object.assign** (`lifeguardclock.js`):
+  Bei Eintrag-Replacement wird das alte Objekt im Array komplett durch das Cloud-Objekt
+  ersetzt. Dadurch werden Felder, die im Cloud-Eintrag fehlen (z.B. `dauer_ms` nach
+  einem Aktion-Wechsel von stop→start), auch lokal entfernt — keine Stale-Felder mehr.
+
+### Tests
+
+- 8 neue Tests in `tests/test_LifeguardClock.html` Suite `mergeUserEntries (updatedAt)`:
+  Cloud-Update mit neuerem updatedAt, Status-quo-Fälle ohne updatedAt, idempotente
+  Sync-Versuche, gemischte Szenarien (neu + updated + unverändert), Field-Deletion-Test.
+
+### Version
+
+- `APP_VERSION` auf `'1.2.7'` gesetzt.
+- `CACHE_NAME` auf `lgc-shell-v32` erhöht.
+
+---
+
 ## [1.2.6] – 2026-05-22
 
 ### Hinzugefügt

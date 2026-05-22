@@ -1,93 +1,121 @@
-# Release Notes – LifeguardClock v1.2.6
+# Release Notes – LifeguardClock v1.2.7
 
-## PIF-Schreibvorgänge konfliktfest (ETag/If-Match)
+## Editor-Korrekturen propagieren + Monatsbereinigung mit Backup
 
 ---
 
 ## Überblick
 
-Bislang konnten gleichzeitige Schreibzugriffe auf dieselbe PIF-Datei
-(`lgc_pif_<userId>_<month>.json`) durch mehrere Geräte zu Datenverlust führen:
-Zwei Tablets, die zwischen GET und PUT desselben Files nicht abgestimmt schreiben,
-überschrieben sich gegenseitig — der zweite Schreiber gewinnt, die Stempel des
-ersten sind weg.
+Zwei datenintegritätskritische Verbesserungen:
 
-Ab v1.2.6 nutzen alle PIF-Schreibvorgänge WebDAV-ETags und schützen sich gegen
-parallele Schreiber. Bei Konflikt wird je nach Aufrufstelle automatisch neu
-gemerged und wiederholt, oder die Operation sauber abgebrochen.
+1. **Editor-Korrekturen kommen jetzt auf den Tablets an.** Wenn der Editor einen
+   Eintrag verändert (Zeitstempel-Korrektur, Aktion-Wechsel, Validierungs-Quickfix),
+   markiert er ihn mit `updatedAt`. Tablets übernehmen die Korrektur beim nächsten
+   Cloud-Sync. Bisher: ID schon lokal vorhanden → Cloud-Update wurde still ignoriert.
+
+2. **Monatsbereinigung ist jetzt atomar.** Vor jedem Cleanup wird ein Backup-Snapshot
+   aller PIFs in einen `cleanup_backups/`-Ordner geladen. Schlägt ein Schreibvorgang
+   fehl, wird der vorherige Stand automatisch wiederhergestellt — entweder vollständig
+   oder mit klarem Hinweis auf das Backup-File für manuelle Wiederherstellung.
 
 ---
 
 ## Änderungen im Detail
 
-### Standard-Stempel-Sync (`pushUserPif`)
+### `updatedAt`-Propagation
 
-Nach jedem Stempel pusht die App den aktuellen Monat als PIF in die Cloud.
-Dieser Pfad nutzt jetzt:
+**Neues optionales Feld pro Eintrag:**
 
-- GET der PIF mit Erfassung der ETag
-- PUT mit `If-Match: <etag>` (bei existierender Datei) bzw.
-  `If-None-Match: *` (bei neuer Datei)
-- Bei HTTP 412 (anderes Gerät hat zwischen GET und PUT geschrieben): erneut lesen,
-  erneut mergen, erneut schreiben — bis zu 3 Versuche
-- Erst danach Fehler-Toast und nächster regulärer Sync
+```json
+{
+  "id": "abc",
+  "nutzer": "Max",
+  "typ": "wachdienst",
+  "aktion": "start",
+  "zeitstempel": "2026-05-21T10:00:00.000Z",
+  "updatedAt": "2026-05-22T08:15:00.000Z"
+}
+```
 
-### Editor-Eintrag in fremde PIF (`_saveEntriesToCloudPif`)
+Der Editor setzt `updatedAt` automatisch bei jeder In-Place-Mutation eines bestehenden
+Eintrags (5 Code-Stellen):
 
-Wenn im Editor ein Eintrag für eine andere Person oder einen anderen Monat
-geschrieben wird, läuft das jetzt über denselben geschützten Pfad. Zusätzlich:
-neue Einträge mit bereits in der Cloud vorhandener ID werden nicht doppelt
-geschrieben (schützt vor versehentlichem Doppelklick).
+- `applyOrphanStopFix` (`dauer_ms`-Recalc bei verwaistem Stop)
+- `applyShortPairFix` (Zeitstempel-Korrektur bei Kurzpaar)
+- Modal-Edit (Nutzer/Typ/Aktion/Zeitstempel ändern)
+- Paired-Stop-Recalc (wenn ein Start-Zeitstempel geändert wird, bekommt der gepaarte
+  Stop einen neuen `dauer_ms` + `updatedAt`)
 
-### Monatsbereinigung (`runMonthCleanupCloud`)
+**Neue `mergeUserEntries`-Logik:**
 
-Die Bereinigung liest beim Start alle PIFs (mit ETags) und berechnet die
-Änderungen in einem Schritt. Die Schreibphase ist jetzt **sequentiell** statt
-parallel — und bricht beim ersten Konflikt sofort ab:
+| Cloud `updatedAt` | Lokal `updatedAt` | Vergleich | Aktion |
+|---|---|---|---|
+| gesetzt | nicht gesetzt | — | Cloud gewinnt, lokal ersetzen |
+| gesetzt | gesetzt | Cloud > lokal | Cloud gewinnt, lokal ersetzen |
+| gesetzt | gesetzt | Cloud ≤ lokal | lokal bleibt |
+| nicht gesetzt | gesetzt oder nicht | — | lokal bleibt |
 
-> Toast: „Bereinigung abgebrochen — anderes Gerät hat parallel geschrieben.
-> Bitte erneut versuchen."
+Das Replace nutzt Ref-Swap (`array[idx] = cloudEntry`) statt `Object.assign` — dadurch
+werden auch Felder gelöscht, die der Editor entfernt hat (z.B. `dauer_ms` nach
+Aktion-Wechsel von Stop auf Start).
 
-Begründung: Der Cleanup ist eine geplante Operation auf einem vermeintlich
-stabilen Stand. Wenn währenddessen ein neuer Stempel reinkommt, ist es besser
-abzubrechen als den frischen Stempel zu überschreiben. (Eine vollständige
-Transaktionalität mit Backup-Rollback folgt in einem späteren Release.)
+**Backward-Compat:** Einträge ohne `updatedAt` funktionieren wie bisher. Keine
+Migration nötig.
 
-### Sichtbarer Lese-Fehler bei `pushUserPif`
+### Monatsbereinigung mit Backup & Rollback
 
-Bisher wurde ein 5xx beim PIF-Read still verschluckt und der PUT lief weiter —
-mit nur lokalen Einträgen. Bei transientem Server-Problem konnten so bereits
-in der Cloud gespeicherte Einträge verloren gehen. Jetzt: Fehler wird über
-den bestehenden `addCloudErr`-Pfad protokolliert, der Schreibvorgang bricht ab.
+**Ablauf in `runMonthCleanupCloud`:**
 
-### Kompaktes JSON in der Cloud
+1. PROPFIND + GET aller PIFs (mit ETag-Erfassung wie in v1.2.6)
+2. **NEU: Snapshot aller PIFs in `pifMapOriginal` vor jeder Mutation**
+3. Cleanup-Analyse (Kurzpaare, Cross-Month-Moves, Anwesenheits-Blöcke)
+4. **NEU: Backup-PUT** in `cleanup_backups/lgc_backup_YYYYMMDD_HHMMSS.json` —
+   enthält für jedes PIF den Original-Inhalt + ETag
+5. Schreibvorgänge der bereinigten PIFs (sequentiell, ETag-geschützt)
+6. **Bei Erfolg:** Backup-Datei bleibt für späteren Reference in der Cloud
+7. **Bei Fehler:** Automatischer Rollback
+   - Bereits modifizierte PIFs: force-PUT auf Backup-Stand
+   - Neu erstellte PIFs (z.B. aus Cross-Month-Move): DELETE
+   - Failure-Counter unterscheidet sauberen vs. teilweisen Restore
+   - Toast: "Bereinigung fehlgeschlagen — Stand vor Cleanup wiederhergestellt"
+     bzw. "...Wiederherstellung unvollständig (N Datei(en)). Backup: ..."
 
-PIF-Dateien werden ohne Pretty-Print geschrieben — leicht kleinere Dateien,
-gleiche Lesbarkeit über JSON-Viewer.
+### Bekannte Einschränkungen (bewusst nicht in Scope)
+
+- **Löschungs-Propagation:** Wenn der Editor einen Eintrag komplett löscht, fehlt er
+  zwar in der Cloud-PIF, bleibt aber auf Tablets im lokalen Log liegen. Saubere Lösung
+  bräuchte Tombstones (`_deleted`-Marker im PIF-Format). Separates Thema.
+- **Backup-Retention:** Backups akkumulieren in `cleanup_backups/`. Manuelle
+  Bereinigung im Cloud-File-Manager bei Bedarf (~12 Files/Jahr bei monatlichem Cleanup).
+- **Race beim Rollback:** Wenn zwischen Cleanup-Start und Rollback ein anderes Gerät
+  in eine modifizierte PIF stempelt, überschreibt der Rollback diesen Stempel.
+  Akzeptiert: definierter Pre-Cleanup-Zustand > zufälliger Mischzustand.
 
 ---
 
-## Neue Tests
+## Tests
 
-In `tests/test_LifeguardClock.html` Suite `davPutJsonWithEtag + pifPutWithMerge`:
+8 neue Tests in `tests/test_LifeguardClock.html` Suite `mergeUserEntries (updatedAt)`:
 
-- Erfolg beim ersten Versuch (sendet `If-Match`)
-- Neue Datei (404 beim Read, PUT mit `If-None-Match: *`)
-- 412 + Retry erfolgreich
-- 412 nach allen Retries → Exception
-- `maxRetries: 1` → 412 wirft sofort
-- Server ohne ETag-Header → Fallback auf `If-None-Match: *`
-- 5xx beim PUT → Exception mit HTTP-Status
-- Low-Level `davPutJsonWithEtag`: Erfolg + 412-Fall
+1. Cloud-Eintrag mit neuerem `updatedAt` ersetzt lokalen
+2. Cloud ohne `updatedAt`, lokal ohne — lokal bleibt (Status quo)
+3. Cloud ohne `updatedAt`, lokal mit — lokal bleibt (Editor war später)
+4. Beide haben `updatedAt`, Cloud älter — lokal bleibt
+5. Beide haben gleiches `updatedAt` — idempotent
+6. Neue ID aus Cloud — angehängt wie bisher
+7. Mischung neu + updated + unverändert — alle Pfade korrekt
+8. **Cloud löscht `dauer_ms` (aktion stop→start)** — lokal verliert `dauer_ms` auch
+   (Regression-Test für die Ref-Swap-Implementierung)
 
-9 Tests insgesamt.
+Keine automatisierten Tests für die Cleanup-Backup-Logik (bewusste Trade-off-Entscheidung
+in der Spec — Cleanup ist eine manuelle Operation, fetch-mock-Aufwand vs. Risiko).
 
 ---
 
 ## Service Worker
 
-- `CACHE_NAME` auf `lgc-shell-v31` erhöht.
+- `CACHE_NAME` auf `lgc-shell-v32` erhöht.
 
 ## Version
 
-- `APP_VERSION = '1.2.6'`
+- `APP_VERSION = '1.2.7'`
