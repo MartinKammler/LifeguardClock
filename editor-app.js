@@ -138,8 +138,6 @@ function showToast(msg) {
 function sameEntryId(a, b) { return String(a) === String(b); }
 
 // ─── PIF / Monats-Helpers ─────────────────────────────────────────────────────
-function monthFromIso(iso) { return iso ? String(iso).slice(0, 7) : ''; }
-
 // Logischer Tag eines Stempel-Zeitstempels: lokale Zeit-Komponenten, vor dayBoundaryHour
 // gelten als Vortag. Liefert 'YYYY-MM-DD' oder '' bei ungültigem Input.
 // 1:1-Copy aus lifeguardclock.js.
@@ -536,14 +534,14 @@ function analyzeCrossMonthEntries(pifMap) {
     if (!fileMonth || !userId) continue;
 
     const entries   = pif.entries || [];
-    const misplaced = entries.filter(e => monthFromIso(e.zeitstempel) !== fileMonth);
+    const misplaced = entries.filter(e => logicalMonthFromIso(e.zeitstempel) !== fileMonth);
     if (misplaced.length === 0) continue;
 
-    modifiedPifs[key] = { ...pif, entries: entries.filter(e => monthFromIso(e.zeitstempel) === fileMonth) };
+    modifiedPifs[key] = { ...pif, entries: entries.filter(e => logicalMonthFromIso(e.zeitstempel) === fileMonth) };
     totalMoved += misplaced.length;
 
     for (const entry of misplaced) {
-      const targetMonth    = monthFromIso(entry.zeitstempel);
+      const targetMonth    = logicalMonthFromIso(entry.zeitstempel);
       const targetFilename = `lgc_pif_${userId}_${targetMonth}.json`;
       if (!pendingByFile[targetFilename])
         pendingByFile[targetFilename] = { userId, month: targetMonth, entries: [] };
@@ -1061,12 +1059,6 @@ function removeOrphanStops(entries) {
 
 // ─── buildValidationIssues ───────────────────────────────────────────────────
 function buildValidationIssues(enrichedEntries, typesConfig) {
-  const DAY_BOUNDARY = 4;
-  function logicalDay(isoTs) {
-    const d = new Date(isoTs);
-    if (d.getHours() < DAY_BOUNDARY) d.setDate(d.getDate() - 1);
-    return d.toISOString().slice(0, 10);
-  }
   const groups = {};
   for (const e of enrichedEntries) {
     const k = `${e.nutzer}|||${e.typ}`;
@@ -1081,20 +1073,20 @@ function buildValidationIssues(enrichedEntries, typesConfig) {
       if (e.aktion === 'start') {
         if (openStart) {
           issues.push({ issueType: 'double-start', person: e.nutzer, logType: e.typ,
-            logicalDate: logicalDay(openStart.zeitstempel), mainEntry: null,
+            logicalDate: logicalDayFromIso(openStart.zeitstempel), mainEntry: null,
             entries: [openStart, e], pifHref: openStart.pifHref, linked: [], skipped: false });
         }
         openStart = e;
       } else {
         if (!openStart) {
           issues.push({ issueType: 'orphan-stop', person: e.nutzer, logType: e.typ,
-            logicalDate: logicalDay(e.zeitstempel), mainEntry: e,
+            logicalDate: logicalDayFromIso(e.zeitstempel), mainEntry: e,
             entries: [e], pifHref: e.pifHref, linked: [], skipped: false });
         } else {
           const durMs = new Date(e.zeitstempel) - new Date(openStart.zeitstempel);
           if (durMs > 0 && durMs < MIN_PAIR_DURATION_MS) {
             issues.push({ issueType: 'short-pair', person: e.nutzer, logType: e.typ,
-              logicalDate: logicalDay(openStart.zeitstempel), mainEntry: null,
+              logicalDate: logicalDayFromIso(openStart.zeitstempel), mainEntry: null,
               entries: [openStart, e], pifHref: openStart.pifHref, linked: [], skipped: false });
           }
           openStart = null;
@@ -1103,7 +1095,7 @@ function buildValidationIssues(enrichedEntries, typesConfig) {
     }
     if (openStart) {
       issues.push({ issueType: 'open-start', person: openStart.nutzer, logType: openStart.typ,
-        logicalDate: logicalDay(openStart.zeitstempel), mainEntry: openStart,
+        logicalDate: logicalDayFromIso(openStart.zeitstempel), mainEntry: openStart,
         entries: [openStart], pifHref: openStart.pifHref, linked: [], skipped: false });
     }
   }
@@ -1519,7 +1511,7 @@ function addPair(nutzer, typ, vonIso, bisIso) {
   // PIF-Modus: Einträge für eine andere Person direkt in deren PIF schreiben
   const targetUserId = nutzerToUserId(nutzer);
   if (cloudIsPIF && cloudFileUrl && logData?.userId && targetUserId && targetUserId !== logData.userId) {
-    const pairMonth = monthFromIso(vonIso);
+    const pairMonth = logicalMonthFromIso(vonIso);
     const creds     = getCloudCreds();
     if (pairMonth && creds) {
       const addAnw = _anwesenheitNeeded(nutzer, typ, vonIso, bisIso);
@@ -1541,7 +1533,7 @@ function addPair(nutzer, typ, vonIso, bisIso) {
   const addAnw = _anwesenheitNeeded(nutzer, typ, vonIso, bisIso);
 
   // Feature: Paar in richtigen Monats-PIF schreiben wenn Monat ≠ geladener File
-  const pairMonth   = monthFromIso(vonIso);
+  const pairMonth   = logicalMonthFromIso(vonIso);
   const loadedMonth = (cloudIsPIF && cloudFileUrl) ? pifMonthFromKey(cloudFileUrl) : null;
   const userId      = logData?.userId || null;
   const creds       = getCloudCreds();
@@ -1591,7 +1583,7 @@ function addSingle(nutzer, typ, aktion, zeitstempel) {
   // PIF-Modus: Einträge für eine andere Person direkt in deren PIF schreiben
   const targetUserId = nutzerToUserId(nutzer);
   if (cloudIsPIF && cloudFileUrl && logData?.userId && targetUserId && targetUserId !== logData.userId) {
-    const month = monthFromIso(zeitstempel);
+    const month = logicalMonthFromIso(zeitstempel);
     const creds = getCloudCreds();
     if (month && creds) {
       _saveEntriesToCloudPif(targetUserId, month, [{ id: genId(), nutzer, typ, aktion, zeitstempel }], creds)

@@ -1721,7 +1721,7 @@ async function pushUserPif(userId, month = todayISO().slice(0, 7)) {
 
   const _cutoff = CONFIG.logStartDate;
   const localEntries = getLogByMonth(month)
-    .filter(e => e.nutzer === user.name && e.zeitstempel?.startsWith(month))
+    .filter(e => e.nutzer === user.name && logicalMonthFromIso(e.zeitstempel) === month)
     .filter(e => !_cutoff || !e.zeitstempel || e.zeitstempel >= _cutoff);
 
   try {
