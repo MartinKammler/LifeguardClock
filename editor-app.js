@@ -647,11 +647,15 @@ async function runMonthCleanupCloud() {
     if (pifHrefs.length === 0) { showToast('Keine PIF-Dateien gefunden.'); return; }
 
     const pifMap = {};
+    const pifEtags = {};  // href → ETag from GET (or null if missing)
     await Promise.all(pifHrefs.map(async href => {
       const url = IS_PROXY ? href : creds.url.trim().replace(/\/$/, '') + (href.startsWith('/') ? href : '/' + href);
       try {
         const r = await fetch(url, { headers: { Authorization: auth }, cache: 'no-store' });
-        if (r.ok) pifMap[href] = await r.json();
+        if (r.ok) {
+          pifMap[href] = await r.json();
+          pifEtags[href] = r.headers.get('ETag');
+        }
       } catch {}
     }));
 
@@ -695,18 +699,22 @@ async function runMonthCleanupCloud() {
       )) return;
     }
 
-    const hdrs = { Authorization: auth, 'Content-Type': 'application/json' };
-    await Promise.all([
-      ...Object.entries(modifiedPifs).map(([href, pif]) => {
+    try {
+      for (const [href, pif] of Object.entries(modifiedPifs)) {
         const url = IS_PROXY ? href : creds.url.trim().replace(/\/$/, '') + (href.startsWith('/') ? href : '/' + href);
-        return fetch(url, { method: 'PUT', headers: hdrs, body: JSON.stringify(buildPifOutput(pif), null, 2) })
-          .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); });
-      }),
-      ...Object.entries(newPifs).map(([filename, pif]) =>
-        fetch(`${base}/${filename}`, { method: 'PUT', headers: hdrs, body: JSON.stringify(buildPifOutput(pif), null, 2) })
-          .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); })
-      ),
-    ]);
+        await davPutJsonWithEtag(url, buildPifOutput(pif), pifEtags[href] || null, creds);
+      }
+      for (const [filename, pif] of Object.entries(newPifs)) {
+        // newPifs are created from scratch → If-None-Match: * (no ETag)
+        await davPutJsonWithEtag(`${base}/${filename}`, buildPifOutput(pif), null, creds);
+      }
+    } catch (e) {
+      if (e.code === 'ETAG_CONFLICT') {
+        showToast('Bereinigung abgebrochen — anderes Gerät hat parallel geschrieben. Bitte erneut versuchen.');
+        return;
+      }
+      throw e;
+    }
 
     const parts = [];
     if (totalRemoved) parts.push(`${totalRemoved} Kurzstempel-Eintrag${totalRemoved !== 1 ? 'e' : ''} entfernt`);
