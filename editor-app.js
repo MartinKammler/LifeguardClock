@@ -145,7 +145,8 @@ function monthFromIso(iso) { return iso ? String(iso).slice(0, 7) : ''; }
 // 1:1-Copy aus lifeguardclock.js.
 function logicalDayFromIso(iso, dayBoundaryHour) {
   if (!iso) return '';
-  const boundary = dayBoundaryHour ?? (typeof CONFIG !== 'undefined' && CONFIG?.dayBoundaryHour) ?? 4;
+  const cfgBoundary = (typeof CONFIG !== 'undefined' && CONFIG) ? CONFIG.dayBoundaryHour : undefined;
+  const boundary = dayBoundaryHour ?? cfgBoundary ?? 4;
   const d = new Date(iso);
   if (isNaN(d)) return '';
   if (d.getHours() < boundary) d.setDate(d.getDate() - 1);
