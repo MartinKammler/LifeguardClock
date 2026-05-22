@@ -155,6 +155,14 @@ function buildPifOutput(pif) {
   const entries = pif.entries || [];
   return { ...pif, exported: new Date().toISOString(), count: entries.length };
 }
+
+// Marks an existing entry as modified by the editor.
+// The merge logic in lifeguardclock.js's mergeUserEntries uses this field
+// to decide whether a cloud-side entry should replace the local copy on tablets.
+function markEntryUpdated(entry) {
+  entry.updatedAt = new Date().toISOString();
+}
+
 function getEntryById(id) {
   return logData?.log?.find(e => sameEntryId(e.id, id));
 }
@@ -1073,7 +1081,10 @@ function applyOrphanStopFix(issue, startIso) {
   const stopInCache = validationPifCache[issue.pifHref].entries.find(
     e => String(e.id) === String(issue.mainEntry.id)
   );
-  if (stopInCache) stopInCache.dauer_ms = new Date(stopInCache.zeitstempel) - new Date(startIso);
+  if (stopInCache) {
+    stopInCache.dauer_ms = new Date(stopInCache.zeitstempel) - new Date(startIso);
+    markEntryUpdated(stopInCache);
+  }
 }
 
 function applyDoubleStartFix(issue, deleteId) {
@@ -1093,10 +1104,14 @@ function applyShortPairFix(issue, newStartIso, newStopIso) {
   const stopInCache = validationPifCache[stop.pifHref].entries.find(
     e => String(e.id) === String(stop.id)
   );
-  if (startInCache) startInCache.zeitstempel = newStartIso;
+  if (startInCache) {
+    startInCache.zeitstempel = newStartIso;
+    markEntryUpdated(startInCache);
+  }
   if (stopInCache) {
     stopInCache.zeitstempel = newStopIso;
     stopInCache.dauer_ms = new Date(newStopIso) - new Date(newStartIso);
+    markEntryUpdated(stopInCache);
   }
 }
 
@@ -1576,8 +1591,10 @@ function saveEdit(id) {
       if (stop) {
         const dur = new Date(stop.zeitstempel) - new Date(zeitstempel);
         stop.dauer_ms = dur;
+        markEntryUpdated(stop);
       }
     }
+    markEntryUpdated(e);
   });
 }
 
