@@ -140,6 +140,23 @@ function sameEntryId(a, b) { return String(a) === String(b); }
 // ─── PIF / Monats-Helpers ─────────────────────────────────────────────────────
 function monthFromIso(iso) { return iso ? String(iso).slice(0, 7) : ''; }
 
+// Logischer Tag eines Stempel-Zeitstempels: lokale Zeit-Komponenten, vor dayBoundaryHour
+// gelten als Vortag. Liefert 'YYYY-MM-DD' oder '' bei ungültigem Input.
+// 1:1-Copy aus lifeguardclock.js.
+function logicalDayFromIso(iso, dayBoundaryHour) {
+  if (!iso) return '';
+  const boundary = dayBoundaryHour ?? (typeof CONFIG !== 'undefined' && CONFIG?.dayBoundaryHour) ?? 4;
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  if (d.getHours() < boundary) d.setDate(d.getDate() - 1);
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`;
+}
+
+function logicalMonthFromIso(iso, dayBoundaryHour) {
+  return logicalDayFromIso(iso, dayBoundaryHour).slice(0, 7);
+}
+
 // Extrahiert YYYY-MM aus einem PIF-Dateinamen oder -Pfad (lgc_pif_<id>_YYYY-MM.json)
 function pifMonthFromKey(key) {
   const m = String(key).match(/lgc_pif_.+_(\d{4}-\d{2})\.json$/);

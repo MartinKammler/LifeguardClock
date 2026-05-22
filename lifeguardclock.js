@@ -491,6 +491,21 @@ function todayISO(d = new Date()) {
   return `${dt.getFullYear()}-${pad(dt.getMonth()+1)}-${pad(dt.getDate())}`;
 }
 
+// Logischer Tag eines Stempel-Zeitstempels: lokale Zeit-Komponenten, vor dayBoundaryHour
+// gelten als Vortag. Liefert 'YYYY-MM-DD' oder '' bei ungültigem Input.
+function logicalDayFromIso(iso, dayBoundaryHour) {
+  if (!iso) return '';
+  const boundary = dayBoundaryHour ?? (typeof CONFIG !== 'undefined' && CONFIG?.dayBoundaryHour) ?? 4;
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  if (d.getHours() < boundary) d.setDate(d.getDate() - 1);
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+}
+
+function logicalMonthFromIso(iso, dayBoundaryHour) {
+  return logicalDayFromIso(iso, dayBoundaryHour).slice(0, 7);
+}
+
 function currentHHMM() {
   const n = new Date();
   return `${pad(n.getHours())}:${pad(n.getMinutes())}`;
