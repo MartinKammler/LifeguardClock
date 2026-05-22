@@ -4,6 +4,44 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.2.6] – 2026-05-22
+
+### Hinzugefügt
+
+- **PIF-Schreibvorgänge mit ETag/If-Match konfliktfest** (`lifeguardclock.js`, `editor-app.js`):
+  Alle Schreibzugriffe auf `lgc_pif_<userId>_<month>.json` nutzen jetzt WebDAV-ETags.
+  Bei einem Schreibkonflikt (HTTP 412, anderes Gerät hat zwischen Read und Write geschrieben)
+  wird automatisch neu gelesen, gemerged und der Schreibvorgang wiederholt (Standard-Sync
+  und Editor-Add: max. 3 Versuche). Die Monatsbereinigung bricht dagegen beim ersten
+  Konflikt sauber ab und zeigt einen Hinweis-Toast, damit kein gerade frisch
+  geschriebener Stempel überschrieben wird.
+
+  Neue interne Helfer: `davPutJsonWithEtag(url, content, etag, …)` (Low-Level-PUT mit
+  `If-Match` bzw. `If-None-Match: *` bei neuen Dateien) und `pifPutWithMerge(url, mergeFn, …, opts)`
+  (Read-Modify-Write mit Retry). 9 dedizierte Unit-Tests in `tests/test_LifeguardClock.html`.
+
+### Geändert
+
+- **`pushUserPif` meldet Lese-Fehler jetzt sichtbar** (`lifeguardclock.js`):
+  Bisher wurde ein 5xx-Fehler beim PIF-Read still verschluckt und die Datei mit nur
+  lokalen Einträgen überschrieben — bei transientem Server-Problem konnten dadurch
+  bereits in der Cloud vorhandene Einträge verloren gehen. Jetzt wird der Fehler über
+  `addCloudErr` protokolliert und der Schreibvorgang abgebrochen.
+
+- **Editor-Add (`_saveEntriesToCloudPif`) dedupliziert nach ID** (`editor-app.js`):
+  Bei einem Retry (oder versehentlichem Doppelklick) werden Einträge mit bereits in der
+  Cloud vorhandener ID nicht mehr ein zweites Mal angehängt.
+
+- **PIF-Cloud-JSON wird kompakt geschrieben** (kein `null, 2`-Pretty-Print mehr):
+  Cloud-Dateigröße sinkt leicht. Lesbar bleibt es weiterhin durch JSON-Viewer / Browser-DevTools.
+
+### Version
+
+- `APP_VERSION` auf `'1.2.6'` gesetzt.
+- `CACHE_NAME` auf `lgc-shell-v31` erhöht.
+
+---
+
 ## [1.2.5] – 2026-05-21
 
 ### Behoben

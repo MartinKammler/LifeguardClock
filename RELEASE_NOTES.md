@@ -1,66 +1,93 @@
-# Release Notes – LifeguardClock v1.2.5
+# Release Notes – LifeguardClock v1.2.6
 
-## Hotfix: 0,0h auch ohne Hinweis bei Cloud-Server-Fehler
+## PIF-Schreibvorgänge konfliktfest (ETag/If-Match)
 
 ---
 
 ## Überblick
 
-In v1.2.3/1.2.4 war ein Folge-Problem versteckt: Wenn der Nextcloud-Server
-einzelne PIF-Requests mit HTTP 503 (oder anderem 5xx) ablehnt — was momentan
-sichtbar auch im Editor und Dashboard als „PROPFIND HTTP 503" auftritt — wurde
-das in `loadYearlyHoursFromCloud` wie ein leeres PIF (404) behandelt:
+Bislang konnten gleichzeitige Schreibzugriffe auf dieselbe PIF-Datei
+(`lgc_pif_<userId>_<month>.json`) durch mehrere Geräte zu Datenverlust führen:
+Zwei Tablets, die zwischen GET und PUT desselben Files nicht abgestimmt schreiben,
+überschrieben sich gegenseitig — der zweite Schreiber gewinnt, die Stempel des
+ersten sind weg.
 
-- Spinner verschwindet
-- Keine Daten → alle Typen auf 0,0h
-- **Kein Hinweis-Toast**, weil keine Exception ausgelöst wurde
-
----
-
-## Fix
-
-`loadYearlyHoursFromCloud` unterscheidet jetzt explizit:
-
-| HTTP-Antwort | Bedeutung | Verhalten |
-|---|---|---|
-| 2xx mit `entries` | Daten | aufsummieren |
-| 2xx leer / 404 | Kein PIF für diesen Monat | überspringen, weiter |
-| **5xx** | **Server-Fehler** | **wirft** Exception |
-| Netzwerk-Exception | nicht erreichbar | wirft Exception |
-
-Wenn keine einzige Anfrage eine brauchbare 2xx/404-Antwort liefert, oder wenn
-zwar einige 404s aber auch mindestens ein 5xx vorkam und im Ergebnis 0 entries
-übrig sind, wird eine Exception geworfen. Der bestehende Catch-Block in
-`showMyHours` fängt sie ab, fällt auf die lokalen Daten zurück und zeigt
-einen aussagekräftigen Toast (z.B. „Cloud-Server-Fehler (HTTP 5xx) – lokale
-Daten werden angezeigt").
+Ab v1.2.6 nutzen alle PIF-Schreibvorgänge WebDAV-ETags und schützen sich gegen
+parallele Schreiber. Bei Konflikt wird je nach Aufrufstelle automatisch neu
+gemerged und wiederholt, oder die Operation sauber abgebrochen.
 
 ---
 
-## Tests
+## Änderungen im Detail
 
-Zwei neue Test-Fälle in `tests/test_LifeguardClock.html`:
-- „wirft bei HTTP 503 Server-Fehler (alle Monate)"
-- „wirft wenn alle Monate leer + ein 5xx vorkam"
+### Standard-Stempel-Sync (`pushUserPif`)
 
-Insgesamt 6 Test-Fälle für `loadYearlyHoursFromCloud`.
+Nach jedem Stempel pusht die App den aktuellen Monat als PIF in die Cloud.
+Dieser Pfad nutzt jetzt:
+
+- GET der PIF mit Erfassung der ETag
+- PUT mit `If-Match: <etag>` (bei existierender Datei) bzw.
+  `If-None-Match: *` (bei neuer Datei)
+- Bei HTTP 412 (anderes Gerät hat zwischen GET und PUT geschrieben): erneut lesen,
+  erneut mergen, erneut schreiben — bis zu 3 Versuche
+- Erst danach Fehler-Toast und nächster regulärer Sync
+
+### Editor-Eintrag in fremde PIF (`_saveEntriesToCloudPif`)
+
+Wenn im Editor ein Eintrag für eine andere Person oder einen anderen Monat
+geschrieben wird, läuft das jetzt über denselben geschützten Pfad. Zusätzlich:
+neue Einträge mit bereits in der Cloud vorhandener ID werden nicht doppelt
+geschrieben (schützt vor versehentlichem Doppelklick).
+
+### Monatsbereinigung (`runMonthCleanupCloud`)
+
+Die Bereinigung liest beim Start alle PIFs (mit ETags) und berechnet die
+Änderungen in einem Schritt. Die Schreibphase ist jetzt **sequentiell** statt
+parallel — und bricht beim ersten Konflikt sofort ab:
+
+> Toast: „Bereinigung abgebrochen — anderes Gerät hat parallel geschrieben.
+> Bitte erneut versuchen."
+
+Begründung: Der Cleanup ist eine geplante Operation auf einem vermeintlich
+stabilen Stand. Wenn währenddessen ein neuer Stempel reinkommt, ist es besser
+abzubrechen als den frischen Stempel zu überschreiben. (Eine vollständige
+Transaktionalität mit Backup-Rollback folgt in einem späteren Release.)
+
+### Sichtbarer Lese-Fehler bei `pushUserPif`
+
+Bisher wurde ein 5xx beim PIF-Read still verschluckt und der PUT lief weiter —
+mit nur lokalen Einträgen. Bei transientem Server-Problem konnten so bereits
+in der Cloud gespeicherte Einträge verloren gehen. Jetzt: Fehler wird über
+den bestehenden `addCloudErr`-Pfad protokolliert, der Schreibvorgang bricht ab.
+
+### Kompaktes JSON in der Cloud
+
+PIF-Dateien werden ohne Pretty-Print geschrieben — leicht kleinere Dateien,
+gleiche Lesbarkeit über JSON-Viewer.
 
 ---
 
-## Hinweis zum Editor/Dashboard PROPFIND HTTP 503
+## Neue Tests
 
-Der ursprüngliche 503-Fehler stammt vom Nextcloud-Server selbst — entweder
-temporäre Überlast oder kurzfristige Wartung. Dieser Fix sorgt nur dafür, dass
-LifeguardClock auf der Stempelapp das Problem korrekt meldet, statt 0,0h ohne
-Erklärung anzuzeigen. Der Server-seitige 503-Trigger sollte separat geprüft
-werden (Nextcloud-Logs, Load, Storage).
+In `tests/test_LifeguardClock.html` Suite `davPutJsonWithEtag + pifPutWithMerge`:
+
+- Erfolg beim ersten Versuch (sendet `If-Match`)
+- Neue Datei (404 beim Read, PUT mit `If-None-Match: *`)
+- 412 + Retry erfolgreich
+- 412 nach allen Retries → Exception
+- `maxRetries: 1` → 412 wirft sofort
+- Server ohne ETag-Header → Fallback auf `If-None-Match: *`
+- 5xx beim PUT → Exception mit HTTP-Status
+- Low-Level `davPutJsonWithEtag`: Erfolg + 412-Fall
+
+9 Tests insgesamt.
 
 ---
 
 ## Service Worker
 
-- `CACHE_NAME` auf `lgc-shell-v30` erhöht.
+- `CACHE_NAME` auf `lgc-shell-v31` erhöht.
 
 ## Version
 
-- `APP_VERSION = '1.2.5'`
+- `APP_VERSION = '1.2.6'`
