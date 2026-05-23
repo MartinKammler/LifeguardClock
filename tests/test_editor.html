@@ -161,7 +161,13 @@ function commit(fn) {
   pushHistory();
   renderAll();
 }
-function monthFromIso(iso) { return iso ? String(iso).slice(0, 7) : ''; }
+function monthFromIso(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+}
 function pifMonthFromKey(key) {
   const m = String(key).match(/lgc_pif_.+_(\d{4}-\d{2})\.json$/);
   return m ? m[1] : '';
@@ -169,6 +175,19 @@ function pifMonthFromKey(key) {
 function pifUserIdFromKey(key) {
   const m = String(key).match(/lgc_pif_(.+)_\d{4}-\d{2}\.json$/);
   return m ? m[1] : '';
+}
+function pifEntryIds(entries) {
+  return new Set((entries || []).map(e => String(e.id)));
+}
+function mergeEditedPifEntries(remoteEntries, editedEntries, originalIds) {
+  const editedIds = pifEntryIds(editedEntries);
+  return [
+    ...editedEntries,
+    ...(remoteEntries || []).filter(e => {
+      const id = String(e.id);
+      return !editedIds.has(id) && !originalIds.has(id);
+    }),
+  ].sort((a, b) => new Date(a.zeitstempel) - new Date(b.zeitstempel));
 }
 let _savedPifCalls = [];
 let _testCreds     = null;
@@ -1239,6 +1258,16 @@ localStorage.setItem('lgc_users', JSON.stringify([
   eq('18-7: Fallback erzeugt baerbel_poessler', 'baerbel_poessler', _savedPifCalls[0]?.userId);
 })();
 
+// 18-8: Monatsrouting nutzt den lokalen Kalendermonat, nicht den UTC-Monat des ISO-Strings
+(() => {
+  cloudIsPIF = true; cloudFileUrl = '/pif/anna_mueller.json'; _savedPifCalls = [];
+  _testCreds = { url: '', user: 'u', pass: 'p' };
+  initLogData([]); logData.userId = 'anna_mueller';
+  const localMayStart = localInputToIso('2026-05-01T00:30');
+  addPair('Ben Schulz', 'anwesenheit', localMayStart, localInputToIso('2026-05-01T01:30'));
+  eq('18-8: lokaler Monatsanfang landet in Mai-PIF', '2026-05', _savedPifCalls[0]?.month);
+})();
+
 // ─── Suite 19 – addSingle PIF-Routing ────────────────────────────────────────
 suite('Suite 19 – addSingle: PIF-Routing für Fremdpersonen (Display-Name → lowercase userId)');
 
@@ -1293,6 +1322,34 @@ suite('Suite 19 – addSingle: PIF-Routing für Fremdpersonen (Display-Name → 
   eq('19-5: aktion korrekt',      'stop',                    call?.entries?.[0]?.aktion);
   eq('19-5: zeitstempel korrekt', TS12,                      call?.entries?.[0]?.zeitstempel);
   eq('19-5: PIF-userId ist lowercase', 'ben_schulz',         call?.userId);
+})();
+
+// 19-6: Einzeleintrag am lokalen Monatsanfang nutzt den lokalen Monat für den PIF-Dateinamen
+(() => {
+  cloudIsPIF = true; cloudFileUrl = '/pif/anna_mueller.json'; _savedPifCalls = [];
+  _testCreds = { url: '', user: 'u', pass: 'p' };
+  initLogData([]); logData.userId = 'anna_mueller';
+  addSingle('Ben Schulz', 'anwesenheit', 'start', localInputToIso('2026-05-01T00:30'));
+  eq('19-6: lokaler Monatsanfang landet in Mai-PIF', '2026-05', _savedPifCalls[0]?.month);
+})();
+
+// ─── Suite 19b – PIF-Merge beim Speichern ────────────────────────────────────
+suite('Suite 19b – PIF-Merge: unbekannte Cloud-Einträge bleiben erhalten');
+
+(() => {
+  const original = [
+    { id: 'a', nutzer: 'Anna Müller', typ: 'anwesenheit', aktion: 'start', zeitstempel: TS08 },
+  ];
+  const edited = [
+    { id: 'a', nutzer: 'Anna Müller', typ: 'anwesenheit', aktion: 'start', zeitstempel: TS10 },
+  ];
+  const remote = [
+    { id: 'a', nutzer: 'Anna Müller', typ: 'anwesenheit', aktion: 'start', zeitstempel: TS08 },
+    { id: 'b', nutzer: 'Anna Müller', typ: 'anwesenheit', aktion: 'stop',  zeitstempel: TS12 },
+  ];
+  const merged = mergeEditedPifEntries(remote, edited, pifEntryIds(original));
+  eq('19b-1: bearbeiteter Originaleintrag ersetzt Remote-Version', TS10, merged.find(e => e.id === 'a')?.zeitstempel);
+  ok('19b-1: zwischenzeitlicher Cloud-Eintrag bleibt erhalten', merged.some(e => e.id === 'b'));
 })();
 
 // Reset lgc_users (war für Suite 18+19 gefüllt) und PIF-State nach Tests

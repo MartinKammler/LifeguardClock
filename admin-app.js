@@ -148,6 +148,70 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
     return 'Basic ' + btoa(unescape(encodeURIComponent(`${creds.user}:${creds.pass}`)));
   }
 
+  function sleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  async function davFetchJsonWithEtag(url, creds) {
+    const res = await fetch(url, { headers: { Authorization: authHeader(creds) }, cache: 'no-store' });
+    if (res.status === 404) return { exists: false, data: null, etag: null };
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return {
+      exists: true,
+      data: await res.json(),
+      etag: res.headers?.get?.('ETag') || res.headers?.get?.('etag') || null,
+    };
+  }
+
+  async function davPutJsonWithEtag(url, creds, data, etag, exists) {
+    const headers = {
+      Authorization: authHeader(creds),
+      'Content-Type': 'application/json',
+    };
+    if (etag) headers['If-Match'] = etag;
+    else if (!exists) headers['If-None-Match'] = '*';
+    return fetch(url, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify(data),
+    });
+  }
+
+  async function pifPutWithMerge(url, creds, mergeFn) {
+    let lastError = null;
+    let fallbackData = null;
+    let fallbackAllowed = false;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const current = await davFetchJsonWithEtag(url, creds);
+        const nextData = mergeFn(current.data, current.exists);
+        fallbackData = nextData;
+        fallbackAllowed = current.exists;
+        const res = await davPutJsonWithEtag(url, creds, nextData, current.etag, current.exists);
+        if (res.ok) return true;
+        lastError = new Error(`HTTP ${res.status}`);
+        if (![409, 412, 423].includes(res.status)) throw lastError;
+      } catch (e) {
+        lastError = e;
+        if (!/HTTP (409|412|423)/.test(e?.message || '')) throw e;
+      }
+      await sleep(250 * (attempt + 1));
+    }
+    if (fallbackAllowed && /HTTP 412/.test(lastError?.message || '')) {
+      const res = await fetch(url, {
+        method: 'PUT',
+        headers: {
+          Authorization: authHeader(creds),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(fallbackData),
+      });
+      if (res.ok) return true;
+      lastError = new Error(`HTTP ${res.status}`);
+    }
+    throw lastError || new Error('PIF-Speichern fehlgeschlagen');
+  }
+
   /* ── Status badge ──────────────────────────────────── */
   const statusBadge = document.getElementById('status-badge');
   function setStatus(state, text) {
@@ -1603,57 +1667,60 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
         const pifName = `lgc_pif_${grp.userId}_${grp.month}.json`;
         const pifUrl  = `${base}/${pifName}`;
 
-        const existingKeys    = new Set();
-        const existingEntries = [];
         try {
-          const res = await fetch(pifUrl, { headers: { Authorization: auth }, cache: 'no-store' });
-          if (res.ok) {
-            const data = await res.json();
-            if (Array.isArray(data.entries)) {
-              for (const e of data.entries) {
+          let writtenCount = 0;
+          let newCount = 0;
+          await pifPutWithMerge(pifUrl, creds, existingPif => {
+            const existingKeys    = new Set();
+            const existingEntries = [];
+            if (Array.isArray(existingPif?.entries)) {
+              for (const e of existingPif.entries) {
                 existingEntries.push(e);
                 existingKeys.add(e.id || `${e.nutzer}|${e.zeitstempel}|${e.typ}`);
               }
             }
-          }
-        } catch {}
 
-        let newCount = 0;
-        for (const [eKey, e] of grp.entries) {
-          if (!existingKeys.has(eKey)) { existingEntries.push(e); newCount++; }
-        }
+            newCount = 0;
+            for (const [eKey, e] of grp.entries) {
+              if (!existingKeys.has(eKey)) {
+                existingEntries.push(e);
+                existingKeys.add(eKey);
+                newCount++;
+              }
+            }
 
-        // Auto-Stops: nur einfügen wenn kein anderer Stop (echt oder auto) für die Session existiert
-        for (const [eKey, autoStop] of (grp.autoEntries || new Map())) {
-          if (existingKeys.has(eKey)) continue;
-          const stopTs = new Date(autoStop.zeitstempel).getTime();
-          const pairedStart = existingEntries
-            .filter(e => e.nutzer === autoStop.nutzer && e.typ === autoStop.typ &&
-                         e.aktion === 'start' && new Date(e.zeitstempel).getTime() < stopTs)
-            .sort((a, b) => new Date(b.zeitstempel) - new Date(a.zeitstempel))[0];
-          if (!pairedStart) continue;
-          const startTs = new Date(pairedStart.zeitstempel).getTime();
-          const hasStop = existingEntries.some(e =>
-            e.nutzer === autoStop.nutzer && e.typ === autoStop.typ && e.aktion === 'stop' &&
-            new Date(e.zeitstempel).getTime() > startTs && new Date(e.zeitstempel).getTime() <= stopTs
-          );
-          if (!hasStop) { existingEntries.push(autoStop); newCount++; }
-        }
+            // Auto-Stops: nur einfügen wenn kein anderer Stop (echt oder auto) für die Session existiert
+            for (const [eKey, autoStop] of (grp.autoEntries || new Map())) {
+              if (existingKeys.has(eKey)) continue;
+              const stopTs = new Date(autoStop.zeitstempel).getTime();
+              const pairedStart = existingEntries
+                .filter(e => e.nutzer === autoStop.nutzer && e.typ === autoStop.typ &&
+                             e.aktion === 'start' && new Date(e.zeitstempel).getTime() < stopTs)
+                .sort((a, b) => new Date(b.zeitstempel) - new Date(a.zeitstempel))[0];
+              if (!pairedStart) continue;
+              const startTs = new Date(pairedStart.zeitstempel).getTime();
+              const hasStop = existingEntries.some(e =>
+                e.nutzer === autoStop.nutzer && e.typ === autoStop.typ && e.aktion === 'stop' &&
+                new Date(e.zeitstempel).getTime() > startTs && new Date(e.zeitstempel).getTime() <= stopTs
+              );
+              if (!hasStop) {
+                existingEntries.push(autoStop);
+                existingKeys.add(eKey);
+                newCount++;
+              }
+            }
 
-        const payload = JSON.stringify({
-          version: 1, userId: grp.userId, userName: grp.userName,
-          month: grp.month, exported: new Date().toISOString(),
-          entries: existingEntries,
-        });
-
-        try {
-          const res = await fetch(pifUrl, {
-            method: 'PUT',
-            headers: { Authorization: auth, 'Content-Type': 'application/json' },
-            body: payload,
+            writtenCount = existingEntries.length;
+            return {
+              version: 1,
+              userId: grp.userId,
+              userName: grp.userName,
+              month: grp.month,
+              exported: new Date().toISOString(),
+              entries: existingEntries,
+            };
           });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          logFn?.(`  ${pifName}: ${existingEntries.length} Eintr. (+${newCount} neu)`);
+          logFn?.(`  ${pifName}: ${writtenCount} Eintr. (+${newCount} neu)`);
         } catch (e) {
           logFn?.(`  ${pifName}: Fehler – ${e.message}`);
         }

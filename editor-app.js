@@ -37,6 +37,7 @@ let cloudFileUrl = null;   // URL der geladenen Cloud-Datei (null = lokal)
 let cloudDirty   = false;  // true wenn ungespeicherte Änderungen gegenüber Cloud
 let cloudIsPIF   = false;  // true wenn geladene Cloud-Datei ein PIF (lgc_pif_*) ist
 let addMode      = 'pair'; // 'pair' | 'single'
+let cloudLoadedPifOriginalIds = new Set();
 
 // ─── Typ-Farb-Palette (passend zu LifeguardClock.html) ────────────────────────────
 const COLOR_PALETTE = {
@@ -138,7 +139,13 @@ function showToast(msg) {
 function sameEntryId(a, b) { return String(a) === String(b); }
 
 // ─── PIF / Monats-Helpers ─────────────────────────────────────────────────────
-function monthFromIso(iso) { return iso ? String(iso).slice(0, 7) : ''; }
+function monthFromIso(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+}
 
 // Extrahiert YYYY-MM aus einem PIF-Dateinamen oder -Pfad (lgc_pif_<id>_YYYY-MM.json)
 function pifMonthFromKey(key) {
@@ -154,6 +161,27 @@ function pifUserIdFromKey(key) {
 function buildPifOutput(pif) {
   const entries = pif.entries || [];
   return { ...pif, exported: new Date().toISOString(), count: entries.length };
+}
+function pifEntryIds(entries) {
+  return new Set((entries || []).map(e => String(e.id)));
+}
+function markOriginalPifEntries(pif) {
+  Object.defineProperty(pif, '_originalEntryIds', {
+    value: pifEntryIds(pif.entries),
+    enumerable: false,
+    configurable: true,
+  });
+  return pif;
+}
+function mergeEditedPifEntries(remoteEntries, editedEntries, originalIds) {
+  const editedIds = pifEntryIds(editedEntries);
+  return [
+    ...editedEntries,
+    ...(remoteEntries || []).filter(e => {
+      const id = String(e.id);
+      return !editedIds.has(id) && !originalIds.has(id);
+    }),
+  ].sort((a, b) => new Date(a.zeitstempel) - new Date(b.zeitstempel));
 }
 function getEntryById(id) {
   return logData?.log?.find(e => sameEntryId(e.id, id));
@@ -281,6 +309,68 @@ function cloudAuth(creds) {
   return 'Basic ' + btoa(unescape(encodeURIComponent(creds.user + ':' + creds.pass)));
 }
 
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function putJsonWithRetry(url, creds, data, extraHeaders = {}) {
+  const headers = { Authorization: cloudAuth(creds), 'Content-Type': 'application/json', ...extraHeaders };
+  const body = JSON.stringify(data, null, 2);
+  let lastResponse = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const response = await fetch(url, { method: 'PUT', headers, body });
+    if (response.status !== 423) return response;
+    lastResponse = response;
+    await sleep(250 * (attempt + 1));
+  }
+  return lastResponse;
+}
+
+async function davFetchJsonWithEtag(url, creds) {
+  const response = await fetch(url, {
+    headers: { Authorization: cloudAuth(creds) },
+    cache: 'no-store',
+  });
+  if (response.status === 404) return { exists: false, data: null, etag: null };
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return {
+    exists: true,
+    data: await response.json(),
+    etag: response.headers?.get?.('ETag') || response.headers?.get?.('etag') || null,
+  };
+}
+
+async function pifPutJsonWithMerge(url, creds, mergeFn) {
+  let lastError = null;
+  let fallbackData = null;
+  let fallbackAllowed = false;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const current = await davFetchJsonWithEtag(url, creds);
+      const out = mergeFn(current.data, current.exists);
+      fallbackData = out;
+      fallbackAllowed = current.exists;
+      const extraHeaders = {};
+      if (current.etag) extraHeaders['If-Match'] = current.etag;
+      else if (!current.exists) extraHeaders['If-None-Match'] = '*';
+      const response = await putJsonWithRetry(url, creds, out, extraHeaders);
+      if (response.ok) return response;
+      lastError = new Error(`HTTP ${response.status}`);
+      if (![409, 412, 423].includes(response.status)) throw lastError;
+    } catch (e) {
+      lastError = e;
+      if (!/HTTP (409|412|423)/.test(e?.message || '')) throw e;
+    }
+    await sleep(250 * (attempt + 1));
+  }
+  if (fallbackAllowed && /HTTP 412/.test(lastError?.message || '')) {
+    const response = await putJsonWithRetry(url, creds, fallbackData);
+    if (response.ok) return response;
+    lastError = new Error(`HTTP ${response.status}`);
+  }
+  throw lastError || new Error('PIF-Speichern fehlgeschlagen');
+}
+
 function syncCloudSaveBtn() {
   const btn = document.getElementById('btn-cloud-save');
   const ind = document.getElementById('hdr-cloud-file');
@@ -388,6 +478,7 @@ async function loadFromCloud(href) {
     cloudIsPIF = !!(json.version === 1 && json.userId && Array.isArray(json.entries));
     const rawLog = cloudIsPIF ? json.entries : (json.log || []);
     logData    = { ...json, log: normalizeLogEntries(rawLog) };
+    cloudLoadedPifOriginalIds = cloudIsPIF ? pifEntryIds(logData.log) : new Set();
     cloudFileUrl = fileUrl;
     cloudDirty   = false;
     history = []; histIdx = -1; editingId = null; filterPerson = null;
@@ -411,12 +502,17 @@ async function saveToCloud() {
   btn.disabled = true; btn.textContent = '\u23F3 Speichere\u2026';
   try {
     const out = { ...logData, exported: new Date().toISOString(), count: logData.log.length };
-    if (cloudIsPIF) { out.entries = out.log; delete out.log; }
-    const r = await fetch(cloudFileUrl, {
-      method: 'PUT',
-      headers: { Authorization: cloudAuth(creds), 'Content-Type': 'application/json' },
-      body: JSON.stringify(out, null, 2),
-    });
+    let r;
+    if (cloudIsPIF) {
+      r = await pifPutJsonWithMerge(cloudFileUrl, creds, currentPif => {
+        const remoteEntries = Array.isArray(currentPif?.entries) ? currentPif.entries : [];
+        const entries = mergeEditedPifEntries(remoteEntries, logData.log, cloudLoadedPifOriginalIds);
+        return buildPifOutput({ ...currentPif, ...out, entries, log: undefined });
+      });
+      cloudLoadedPifOriginalIds = pifEntryIds(logData.log);
+    } else {
+      r = await putJsonWithRetry(cloudFileUrl, creds, out);
+    }
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     cloudDirty = false;
     syncCloudSaveBtn();
@@ -644,15 +740,14 @@ async function runMonthCleanupCloud() {
       )) return;
     }
 
-    const hdrs = { Authorization: auth, 'Content-Type': 'application/json' };
     await Promise.all([
       ...Object.entries(modifiedPifs).map(([href, pif]) => {
         const url = IS_PROXY ? href : creds.url.trim().replace(/\/$/, '') + (href.startsWith('/') ? href : '/' + href);
-        return fetch(url, { method: 'PUT', headers: hdrs, body: JSON.stringify(buildPifOutput(pif), null, 2) })
+        return putJsonWithRetry(url, creds, buildPifOutput(pif))
           .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); });
       }),
       ...Object.entries(newPifs).map(([filename, pif]) =>
-        fetch(`${base}/${filename}`, { method: 'PUT', headers: hdrs, body: JSON.stringify(buildPifOutput(pif), null, 2) })
+        putJsonWithRetry(`${base}/${filename}`, creds, buildPifOutput(pif))
           .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); })
       ),
     ]);
@@ -773,6 +868,7 @@ async function loadFile(file) {
     const isPIF = !!(json.version === 1 && json.userId && Array.isArray(json.entries));
     const rawLog = isPIF ? json.entries : (json.log || []);
     logData      = { ...json, log: normalizeLogEntries(rawLog) };
+    cloudLoadedPifOriginalIds = new Set();
     cloudFileUrl = null; cloudDirty = false; cloudIsPIF = isPIF;
     history = []; histIdx = -1; editingId = null; filterPerson = null;
     activeTab = 'table';
@@ -790,6 +886,7 @@ function newFile() {
   const today = new Date().toISOString().slice(0,10);
   logData = { version: 2, exported: new Date().toISOString(),
               logicalDay: today, count: 0, log: [] };
+  cloudLoadedPifOriginalIds = new Set();
   cloudFileUrl = null; cloudDirty = false; cloudIsPIF = false;
   history = []; histIdx = -1; editingId = null; filterPerson = null;
   activeTab = 'table';
@@ -1056,12 +1153,15 @@ async function savePifHrefs(hrefs) {
   if (!creds) throw new Error('Keine Cloud-Zugangsdaten');
   await Promise.all([...new Set(hrefs)].map(href => {
     const pif = validationPifCache[href];
-    const out = { ...pif, exported: new Date().toISOString(), count: pif.entries.length };
-    return fetch(href, {
-      method: 'PUT',
-      headers: { Authorization: cloudAuth(creds), 'Content-Type': 'application/json' },
-      body: JSON.stringify(out, null, 2),
-    }).then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); });
+    const originalIds = pif._originalEntryIds || pifEntryIds(pif.entries);
+    return pifPutJsonWithMerge(href, creds, currentPif => {
+      const remoteEntries = Array.isArray(currentPif?.entries) ? currentPif.entries : [];
+      const entries = mergeEditedPifEntries(remoteEntries, pif.entries, originalIds);
+      return buildPifOutput({ ...currentPif, ...pif, entries });
+    }).then(r => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      markOriginalPifEntries(pif);
+    });
   }));
 }
 
@@ -1143,7 +1243,7 @@ async function fetchAndValidate() {
       const data = await r.json();
       // Auto-Stops vor Normalisierung entfernen – normalizeLogEntries verwirft die auto-Flag
       const rawEntries = (data.entries || []).filter(e => !e?.auto);
-      validationPifCache[fileUrl] = { ...data, entries: normalizeLogEntries(rawEntries) };
+      validationPifCache[fileUrl] = markOriginalPifEntries({ ...data, entries: normalizeLogEntries(rawEntries) });
       return fileUrl;
     }));
 
@@ -1426,25 +1526,14 @@ function addPair(nutzer, typ, vonIso, bisIso) {
 // Holt einen Monats-PIF aus der Cloud (erstellt ihn falls nicht vorhanden) und fügt Einträge hinzu.
 async function _saveEntriesToCloudPif(userId, month, entries, creds) {
   const base = cloudDavBase(creds);
-  const auth = cloudAuth(creds);
   const url  = `${base}/lgc_pif_${userId}_${month}.json`;
 
-  let pif;
-  const r = await fetch(url, { headers: { Authorization: auth }, cache: 'no-store' });
-  if (r.ok) {
-    pif = await r.json();
+  const putR = await pifPutJsonWithMerge(url, creds, currentPif => {
+    const pif = currentPif || { version: 1, userId, month, entries: [] };
     if (!Array.isArray(pif.entries)) pif.entries = [];
-    pif.entries.push(...entries);
-  } else if (r.status === 404) {
-    pif = { version: 1, userId, month, entries };
-  } else {
-    throw new Error(`HTTP ${r.status}`);
-  }
-
-  const putR = await fetch(url, {
-    method: 'PUT',
-    headers: { Authorization: auth, 'Content-Type': 'application/json' },
-    body: JSON.stringify(buildPifOutput(pif), null, 2),
+    const existingIds = new Set(pif.entries.map(e => String(e.id)));
+    pif.entries.push(...entries.filter(e => !existingIds.has(String(e.id))));
+    return buildPifOutput({ ...pif, userId, month });
   });
   if (!putR.ok) throw new Error(`PUT HTTP ${putR.status}`);
 }

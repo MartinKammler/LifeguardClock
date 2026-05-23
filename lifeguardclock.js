@@ -491,6 +491,13 @@ function todayISO(d = new Date()) {
   return `${dt.getFullYear()}-${pad(dt.getMonth()+1)}-${pad(dt.getDate())}`;
 }
 
+function monthFromIsoLocal(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}`;
+}
+
 function currentHHMM() {
   const n = new Date();
   return `${pad(n.getHours())}:${pad(n.getMinutes())}`;
@@ -1479,6 +1486,65 @@ async function ensureCloudFolder(cfg) {
   } catch {}
 }
 
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function davFetchJsonWithEtag(url, cfg) {
+  const resp = await fetch(url, { headers: cloudHeaders(cfg), cache: 'no-store' });
+  if (resp.status === 404) return { exists: false, data: null, etag: null };
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  return {
+    exists: true,
+    data: await resp.json(),
+    etag: resp.headers?.get?.('ETag') || resp.headers?.get?.('etag') || null,
+  };
+}
+
+async function davPutJsonWithEtag(url, cfg, data, etag, exists) {
+  const extra = {};
+  if (etag) extra['If-Match'] = etag;
+  else if (!exists) extra['If-None-Match'] = '*';
+  return fetch(url, {
+    method: 'PUT',
+    headers: cloudHeaders(cfg, extra),
+    body: JSON.stringify(data),
+  });
+}
+
+async function pifPutWithMerge(url, cfg, mergeFn) {
+  let lastError = null;
+  let fallbackData = null;
+  let fallbackAllowed = false;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let current;
+    try {
+      current = await davFetchJsonWithEtag(url, cfg);
+      const nextData = mergeFn(current.data, current.exists);
+      fallbackData = nextData;
+      fallbackAllowed = current.exists;
+      const resp = await davPutJsonWithEtag(url, cfg, nextData, current.etag, current.exists);
+      if (resp.ok) return true;
+      lastError = new Error(`HTTP ${resp.status}`);
+      if (![409, 412, 423].includes(resp.status)) throw lastError;
+    } catch (e) {
+      lastError = e;
+      if (!/HTTP (409|412|423)/.test(e?.message || '')) throw e;
+    }
+    await sleep(250 * (attempt + 1));
+  }
+  if (fallbackAllowed && /HTTP 412/.test(lastError?.message || '')) {
+    const resp = await fetch(url, {
+      method: 'PUT',
+      headers: cloudHeaders(cfg),
+      body: JSON.stringify(fallbackData),
+    });
+    if (resp.ok) return true;
+    lastError = new Error(`HTTP ${resp.status}`);
+  }
+  throw lastError || new Error('PIF-Sync fehlgeschlagen');
+}
+
 // ── Core sync ────────────────────────────────────────────────
 let _syncRunning = false;
 
@@ -1628,58 +1694,56 @@ async function pushUserPif(userId, month = todayISO().slice(0, 7)) {
   if (!user) return false;
   const pifUrl = `${cloudDavBase(cfg)}/lgc_pif_${userId}_${month}.json`;
 
-  // Bestehende PIF lesen – bewahrt Einträge die per Editor / anderes Gerät nachgetragen wurden
-  let cloudEntries = [];
-  try {
-    const resp = await fetch(pifUrl, { headers: cloudHeaders(cfg) });
-    if (resp.ok) {
-      const data = await resp.json();
-      cloudEntries = Array.isArray(data.entries) ? data.entries : [];
-    }
-  } catch {}
-
   const _cutoff = CONFIG.logStartDate;
   const localEntries = getLogByMonth(month)
-    .filter(e => e.nutzer === user.name && e.zeitstempel?.startsWith(month))
+    .filter(e => e.nutzer === user.name && monthFromIsoLocal(e.zeitstempel) === month)
     .filter(e => !_cutoff || !e.zeitstempel || e.zeitstempel >= _cutoff);
 
-  // Cloud-Einträge als Basis; lokale Nicht-Auto-Einträge ergänzen die noch nicht in Cloud sind
-  const cloudIds = new Set(cloudEntries.map(e => String(e.id)));
-  const merged = [...cloudEntries];
-  for (const e of localEntries) {
-    if (!e.auto && !cloudIds.has(String(e.id))) merged.push(e);
-  }
-
-  // Auto-Stops nur einfügen wenn kein echter Stop für dieselbe Session existiert
-  for (const autoStop of localEntries.filter(e => e.auto && e.aktion === 'stop')) {
-    if (cloudIds.has(String(autoStop.id))) continue;
-    const stopTs = new Date(autoStop.zeitstempel).getTime();
-    const pairedStart = merged
-      .filter(e => e.nutzer === autoStop.nutzer && e.typ === autoStop.typ &&
-                   e.aktion === 'start' && new Date(e.zeitstempel).getTime() < stopTs)
-      .sort((a, b) => new Date(b.zeitstempel) - new Date(a.zeitstempel))[0];
-    if (!pairedStart) continue;
-    const startTs = new Date(pairedStart.zeitstempel).getTime();
-    // Jeder vorhandene Stop (echt oder bereits gepushter Auto-Stop) blockiert diesen
-    const hasRealStop = merged.some(e =>
-      e.nutzer === autoStop.nutzer && e.typ === autoStop.typ && e.aktion === 'stop' &&
-      new Date(e.zeitstempel).getTime() > startTs && new Date(e.zeitstempel).getTime() <= stopTs
-    );
-    if (!hasRealStop) merged.push(autoStop);
-  }
-
-  const payload = JSON.stringify({
-    version:  1,
-    userId,
-    userName: user.name,
-    month,
-    exported: new Date().toISOString(),
-    entries:  merged.sort(compareLogEntries),
-  });
   try {
     await ensureCloudFolder(cfg);
-    const resp = await fetch(pifUrl, { method: 'PUT', headers: cloudHeaders(cfg), body: payload });
-    if (!resp.ok) throw new Error(`PIF ${userId}/${month}: HTTP ${resp.status}`);
+    await pifPutWithMerge(pifUrl, cfg, currentPif => {
+      const cloudEntries = Array.isArray(currentPif?.entries) ? currentPif.entries : [];
+
+      // Cloud-Einträge als Basis; lokale Nicht-Auto-Einträge ergänzen die noch nicht in Cloud sind
+      const cloudIds = new Set(cloudEntries.map(e => String(e.id)));
+      const merged = [...cloudEntries];
+      for (const e of localEntries) {
+        if (!e.auto && !cloudIds.has(String(e.id))) {
+          merged.push(e);
+          cloudIds.add(String(e.id));
+        }
+      }
+
+      // Auto-Stops nur einfügen wenn kein echter Stop für dieselbe Session existiert
+      for (const autoStop of localEntries.filter(e => e.auto && e.aktion === 'stop')) {
+        if (cloudIds.has(String(autoStop.id))) continue;
+        const stopTs = new Date(autoStop.zeitstempel).getTime();
+        const pairedStart = merged
+          .filter(e => e.nutzer === autoStop.nutzer && e.typ === autoStop.typ &&
+                       e.aktion === 'start' && new Date(e.zeitstempel).getTime() < stopTs)
+          .sort((a, b) => new Date(b.zeitstempel) - new Date(a.zeitstempel))[0];
+        if (!pairedStart) continue;
+        const startTs = new Date(pairedStart.zeitstempel).getTime();
+        // Jeder vorhandene Stop (echt oder bereits gepushter Auto-Stop) blockiert diesen
+        const hasRealStop = merged.some(e =>
+          e.nutzer === autoStop.nutzer && e.typ === autoStop.typ && e.aktion === 'stop' &&
+          new Date(e.zeitstempel).getTime() > startTs && new Date(e.zeitstempel).getTime() <= stopTs
+        );
+        if (!hasRealStop) {
+          merged.push(autoStop);
+          cloudIds.add(String(autoStop.id));
+        }
+      }
+
+      return {
+        version:  1,
+        userId,
+        userName: user.name,
+        month,
+        exported: new Date().toISOString(),
+        entries:  merged.sort(compareLogEntries),
+      };
+    });
     return true;
   } catch (e) {
     addCloudErr(e?.message || `PIF ${userId}/${month}: Sync fehlgeschlagen`);

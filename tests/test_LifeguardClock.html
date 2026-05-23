@@ -268,6 +268,12 @@ function todayISO(d = new Date()) {
   if (dt.getHours() < boundary) dt.setDate(dt.getDate() - 1);
   return isoLocal(dt);
 }
+function monthFromIsoLocal(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}`;
+}
 function detectPlatformPrefix() {
   const ua = (navigator.userAgent || '').toLowerCase();
   const pl = (navigator.platform  || '').toLowerCase();
@@ -847,6 +853,11 @@ await test('dayBoundaryHour: 6 → 05:00 Uhr zählt noch zum Vortag', () => {
   const yesterday = new Date(d); yesterday.setDate(yesterday.getDate() - 1);
   assertEqual(todayISO(d), isoLocal(yesterday), 'boundary=6, 05:00 → Vortag');
   CONFIG.dayBoundaryHour = 4;
+});
+
+await test('monthFromIsoLocal nutzt lokalen Kalendermonat am Monatsanfang', () => {
+  const iso = new Date(2026, 4, 1, 0, 30, 0).toISOString();
+  assertEqual(monthFromIsoLocal(iso), '2026-05', '01.05. 00:30 lokal → Mai-PIF');
 });
 
 /* ── Suite 6b: getDeviceId ─────────────────────────────────── */
