@@ -1,47 +1,53 @@
-# Release Notes – LifeguardClock v1.3.0
+# Release Notes – LifeguardClock v1.3.1
 
-## Rollback auf v1.2.5-Stand
+## Editor: Speichern hängt nicht mehr ewig
 
 ---
 
 ## Überblick
 
-Die Releases v1.2.6–v1.2.10 haben mehrere Neuerungen eingeführt (ETag-basierte
-Concurrency, updatedAt-Merge-Logik, logische Tagesgrenze, FileLocked-Retry), die
-sich im laufenden Betrieb als instabil erwiesen. Gleichzeitig sind WebDAV-Schreibvorgänge
-auf dem Server durch PHP-FPM-Worker-Starvation ausgefallen, was den Tablet-Sync
-blockiert hat.
-
-v1.3.0 setzt die App-Logik auf den bewährten Stand von v1.2.5 zurück. Der Service
-Worker wird mit einem frischen Cache-Namen ausgerollt, sodass alle Geräte den
-neuen Stand laden.
-
-Die Features aus v1.2.6–v1.2.10 werden über das Wochenende in einem separaten
-Branch überarbeitet und danach als v1.4 ausgerollt.
+Hotfix auf v1.3.0. Der „☁ Speichern"-Button im Editor konnte unbegrenzt im
+Zustand „⏳ Speichere…" hängenbleiben, wenn die Nextcloud nicht innerhalb der
+Browser-Default-Timeout antwortete. Ausgelöst wurde das durch einen
+DB-Stau (`oc_activity`-Tabelle korrupt, Connection-Pool erschöpft), der
+WebDAV-PUTs auf ≥ 30 Sekunden Antwortzeit getrieben hat — der Editor wartete
+in dieser Zeit ohne sichtbares Feedback.
 
 ---
 
-## Was zurückgesetzt wurde
+## Was geändert wurde
 
-- `editor-app.js`: ETag-Concurrency-Helfer (`pifPutWithMerge`, `davPutJsonWithEtag`),
-  updatedAt-Unterstützung, FileLocked-Retry-Logik entfernt
-- `lifeguardclock.js`: `logicalDayFromIso`, `logicalMonthFromIso`, admin-PW-Lock-Persistenz
-  in localStorage, `mergeUserEntries`-updatedAt-Logik entfernt
-- Tests: `test_editor.html`, `test_LifeguardClock.html` auf v1.2.5-Stand
+- **`editor-app.js – saveToCloud()`**: Der `fetch`-Aufruf erhält jetzt einen
+  `AbortController`, der nach 20 Sekunden abbricht (`SAVE_TIMEOUT_MS = 20000`).
+  Bei Timeout wird der Button wieder aktiviert und ein deutlicher Toast
+  ausgegeben: *„Cloud antwortet nicht (>20s). Speichern evtl. trotzdem
+  durchgegangen – nach Reload prüfen."*
+- **Service Worker**: `CACHE_NAME` auf `lgc-shell-v37` erhöht.
+- **`APP_VERSION = '1.3.1'`**.
+
+---
+
+## Wichtig zur Timeout-Meldung
+
+Wenn der Editor mit dem Timeout-Toast abbricht, kann der Schreibvorgang trotzdem
+serverseitig durchgegangen sein — das Verhalten haben wir während der
+Server-Diagnose mehrfach reproduziert: curl meldete Timeout, die Datei landete
+aber. Daher der Hinweis im Toast, nach einem Reload zu prüfen, ob die
+Änderung tatsächlich gespeichert wurde.
 
 ---
 
 ## Datenmigration
 
-**Keine.** Bestehende Daten bleiben unverändert. Der Rollback betrifft ausschließlich
-App-Logik, nicht das Datenformat.
+**Keine.** Reine Client-Änderung.
 
 ---
 
-## Service Worker
+## Restrisiken
 
-- `CACHE_NAME` auf `lgc-shell-v36` erhöht (erzwingt Cache-Neuaufbau auf allen Geräten).
-
-## Version
-
-- `APP_VERSION = '1.3.0'`
+- Andere Save-Pfade (`savePifHrefs` in der Validierung, `_saveEntriesToCloudPif`
+  im Mehrpersonen-Modal, `runMonthCleanupCloud`) haben noch keinen Timeout.
+  Sie sind seltener und werden separat im v1.4-Zyklus mit gehärtet.
+- Der Cloud-Sync vom Tablet (`pushUserPif` in `lifeguardclock.js`) ist
+  fire-and-forget mit `.catch(() => {})` und blockiert das Stempeln nicht — hier
+  ist kein Timeout nötig.
