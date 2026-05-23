@@ -4,6 +4,27 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.3.1] – 2026-05-23
+
+### Behoben
+
+- **Editor: „Speichern" hängt nicht mehr unbegrenzt** (`editor-app.js`):
+  `saveToCloud` bricht jetzt nach 20 Sekunden via `AbortController` ab, wenn die
+  Cloud nicht antwortet. Der „⏳ Speichere…"-Button wird wieder aktiv und der
+  Nutzer bekommt einen klaren Hinweis statt eines hängenden UI-Elements.
+  Auslöser war ein Nextcloud-DB-Stau (`oc_activity`-Tabelle korrupt), der zu
+  ≥30-sekündigen Antwortzeiten auf PUT führte.
+
+### Service Worker
+
+- `CACHE_NAME` auf `lgc-shell-v37` erhöht.
+
+### Version
+
+- `APP_VERSION = '1.3.1'`
+
+---
+
 ## [1.3.0] – 2026-05-22
 
 ### Geändert

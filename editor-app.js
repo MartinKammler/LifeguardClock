@@ -403,12 +403,16 @@ async function loadFromCloud(href) {
 }
 
 // ─── Cloud: Speichern (PUT) ───────────────────────────────────────────────────
+const SAVE_TIMEOUT_MS = 20000;
+
 async function saveToCloud() {
   if (!cloudFileUrl || !cloudDirty) return;
   const creds = getCloudCreds();
   if (!creds) return;
   const btn = document.getElementById('btn-cloud-save');
   btn.disabled = true; btn.textContent = '\u23F3 Speichere\u2026';
+  const ctrl = new AbortController();
+  const timeoutId = setTimeout(() => ctrl.abort(), SAVE_TIMEOUT_MS);
   try {
     const out = { ...logData, exported: new Date().toISOString(), count: logData.log.length };
     if (cloudIsPIF) { out.entries = out.log; delete out.log; }
@@ -416,14 +420,20 @@ async function saveToCloud() {
       method: 'PUT',
       headers: { Authorization: cloudAuth(creds), 'Content-Type': 'application/json' },
       body: JSON.stringify(out, null, 2),
+      signal: ctrl.signal,
     });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     cloudDirty = false;
     syncCloudSaveBtn();
   } catch(e) {
-    showToast('Speichern fehlgeschlagen: ' + e.message);
+    const msg = e.name === 'AbortError'
+      ? `Cloud antwortet nicht (>${SAVE_TIMEOUT_MS/1000}s). Speichern evtl. trotzdem durchgegangen \u2013 nach Reload pr\u00FCfen.`
+      : 'Speichern fehlgeschlagen: ' + e.message;
+    showToast(msg);
     btn.disabled = false;
     syncCloudSaveBtn();
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
