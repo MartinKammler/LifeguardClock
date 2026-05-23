@@ -1,75 +1,47 @@
-# Release Notes – LifeguardClock v1.2.10
+# Release Notes – LifeguardClock v1.3.0
 
-## Editor: Speichern übersteht kurzfristige Datei-Locks
+## Rollback auf v1.2.5-Stand
 
 ---
 
 ## Überblick
 
-Beim Speichern im Editor (`editor.html`) schlug ein `saveToCloud`-PUT sofort
-fehl, wenn gerade ein anderer Sync-Client (Tablet-Hintergrund-Sync alle 5 min,
-Nextcloud-Desktop-Client) die gleiche PIF-Datei lesend geöffnet hatte.
-Der Server antwortete mit HTTP 423 (FileLocked) und der Editor meldete
-„Speichern fehlgeschlagen".
+Die Releases v1.2.6–v1.2.10 haben mehrere Neuerungen eingeführt (ETag-basierte
+Concurrency, updatedAt-Merge-Logik, logische Tagesgrenze, FileLocked-Retry), die
+sich im laufenden Betrieb als instabil erwiesen. Gleichzeitig sind WebDAV-Schreibvorgänge
+auf dem Server durch PHP-FPM-Worker-Starvation ausgefallen, was den Tablet-Sync
+blockiert hat.
 
-Mit Redis als Locking-Backend (statt dem früheren DB-Advisory-Locking) ist
-dieses Verhalten jetzt korrekt und vorhersehbar. Der Editor muss diese
-Kurzsperren selbst abfangen.
+v1.3.0 setzt die App-Logik auf den bewährten Stand von v1.2.5 zurück. Der Service
+Worker wird mit einem frischen Cache-Namen ausgerollt, sodass alle Geräte den
+neuen Stand laden.
+
+Die Features aus v1.2.6–v1.2.10 werden über das Wochenende in einem separaten
+Branch überarbeitet und danach als v1.4 ausgerollt.
 
 ---
 
-## Änderungen im Detail
+## Was zurückgesetzt wurde
 
-### `editor-app.js`
-
-**Neuer Helper:**
-```js
-const _sleep = ms => new Promise(r => setTimeout(r, ms));
-```
-
-**`davPutJsonWithEtag`** – 423 wirft jetzt einen typisierten Fehler:
-```js
-if (resp.status === 423) {
-  throw Object.assign(new Error('Datei gesperrt'), { code: 'FILE_LOCKED' });
-}
-```
-
-**`pifPutWithMerge`** – Retry bei FILE_LOCKED (1,5 s Pause vor nächstem Versuch):
-```js
-if (e.code === 'ETAG_CONFLICT' || e.code === 'FILE_LOCKED') {
-  if (attempt + 1 < maxRetries) {
-    if (e.code === 'FILE_LOCKED') await _sleep(1500);
-    continue;
-  }
-  ...
-}
-```
-
-**`saveToCloud`** – bis zu 4 Versuche mit 1,5 s Pause bei 423:
-```js
-for (let attempt = 0; attempt < 4; attempt++) {
-  if (attempt > 0) await _sleep(1500);
-  const r = await fetch(cloudFileUrl, { method: 'PUT', headers, body });
-  if (r.ok)             { lastErr = null; break; }
-  if (r.status === 423) { lastErr = new Error('HTTP 423 – Datei gesperrt'); continue; }
-  throw new Error(`HTTP ${r.status}`);
-}
-```
-
-**`savePifHrefs`** – gleiche Retry-Logik für Validierungs-Fixes.
+- `editor-app.js`: ETag-Concurrency-Helfer (`pifPutWithMerge`, `davPutJsonWithEtag`),
+  updatedAt-Unterstützung, FileLocked-Retry-Logik entfernt
+- `lifeguardclock.js`: `logicalDayFromIso`, `logicalMonthFromIso`, admin-PW-Lock-Persistenz
+  in localStorage, `mergeUserEntries`-updatedAt-Logik entfernt
+- Tests: `test_editor.html`, `test_LifeguardClock.html` auf v1.2.5-Stand
 
 ---
 
 ## Datenmigration
 
-**Keine.** Bestehende Daten bleiben unverändert.
+**Keine.** Bestehende Daten bleiben unverändert. Der Rollback betrifft ausschließlich
+App-Logik, nicht das Datenformat.
 
 ---
 
 ## Service Worker
 
-- `CACHE_NAME` auf `lgc-shell-v35` erhöht.
+- `CACHE_NAME` auf `lgc-shell-v36` erhöht (erzwingt Cache-Neuaufbau auf allen Geräten).
 
 ## Version
 
-- `APP_VERSION = '1.2.10'`
+- `APP_VERSION = '1.3.0'`

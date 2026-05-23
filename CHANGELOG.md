@@ -4,6 +4,25 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.3.0] – 2026-05-22
+
+### Geändert
+
+- **Rollback auf v1.2.5-Stand**: App-Logik (`editor-app.js`, `lifeguardclock.js`, `sw.js`,
+  Tests) auf den Stand von v1.2.5 zurückgesetzt. Die Änderungen aus v1.2.6–v1.2.10
+  (ETag-Concurrency, updatedAt-Merge, logischer Tag, FileLocked-Retry) werden in einem
+  separaten Branch überarbeitet und danach als v1.4 ausgerollt.
+
+### Service Worker
+
+- `CACHE_NAME` auf `lgc-shell-v36` erhöht (erzwingt Cache-Neuaufbau auf allen Geräten).
+
+### Version
+
+- `APP_VERSION = '1.3.0'`
+
+---
+
 ## [1.2.10] – 2026-05-22
 
 ### Behoben
