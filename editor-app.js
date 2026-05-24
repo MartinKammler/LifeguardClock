@@ -1151,9 +1151,10 @@ async function fetchAndValidate() {
       const r = await fetch(fileUrl, { headers: { Authorization: auth }, cache: 'no-store' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const data = await r.json();
-      // Auto-Stops vor Normalisierung entfernen – normalizeLogEntries verwirft die auto-Flag
-      const rawEntries = (data.entries || []).filter(e => !e?.auto);
-      validationPifCache[fileUrl] = { ...data, entries: normalizeLogEntries(rawEntries) };
+      // Auto-Einträge mitnehmen: Auto-Stops sind echte Zeitpunkte und schließen
+      // legitimer Weise Sessions ab (Zeitfenster-Ende, mutex). Filterte man sie weg,
+      // entstünden False-Positive open-start- und double-start-Issues.
+      validationPifCache[fileUrl] = { ...data, entries: normalizeLogEntries(data.entries || []) };
       return fileUrl;
     }));
 
