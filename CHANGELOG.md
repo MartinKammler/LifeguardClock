@@ -4,6 +4,36 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.3.3] – 2026-05-24
+
+### Behoben
+
+- **Editor schreibt PIFs nicht mehr blind überschreibend** (`editor-app.js`):
+  `saveToCloud` lädt vor dem PUT den aktuellen Cloud-Stand neu und legt die
+  Editor-Diffs (Adds, Edits, Löschungen) gegen den Snapshot vom Load darüber.
+  Damit überleben Tablet-Pushes (Auto-Stops, neue Stempel), die zwischen Load
+  und Save passieren, statt vom blinden PUT verworfen zu werden. Wenn beim
+  Save neue Tablet-Einträge erkannt wurden, wird die Editor-UI nach dem
+  Speichern aktualisiert (Toast: "Gespeichert. N neue Tablet-Einträge übernommen.").
+- Greift nur für PIF-Dateien (multi-writer); alte Single-Writer-Backups
+  verhalten sich wie bisher.
+
+### Bekannte Einschränkung
+
+- Editor-Löschungen bleiben weiterhin nicht sticky — wenn der Editor einen
+  Eintrag löscht, kann das Tablet ihn beim nächsten Push wieder einfügen.
+  Wird in v1.3.4 mit Tombstone-Pattern (soft-delete via `deleted`-Flag) gelöst.
+
+### Service Worker
+
+- `CACHE_NAME` auf `lgc-shell-v39` erhöht.
+
+### Version
+
+- `APP_VERSION = '1.3.3'`
+
+---
+
 ## [1.3.2] – 2026-05-24
 
 ### Behoben

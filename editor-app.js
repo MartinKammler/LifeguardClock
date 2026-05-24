@@ -33,10 +33,11 @@ let histIdx      = -1;
 let filterPerson = null;
 let activeTab    = 'table';
 let editingId    = null;   // id of row currently in inline edit mode
-let cloudFileUrl = null;   // URL der geladenen Cloud-Datei (null = lokal)
-let cloudDirty   = false;  // true wenn ungespeicherte Änderungen gegenüber Cloud
-let cloudIsPIF   = false;  // true wenn geladene Cloud-Datei ein PIF (lgc_pif_*) ist
-let addMode      = 'pair'; // 'pair' | 'single'
+let cloudFileUrl   = null;   // URL der geladenen Cloud-Datei (null = lokal)
+let cloudDirty     = false;  // true wenn ungespeicherte Änderungen gegenüber Cloud
+let cloudIsPIF     = false;  // true wenn geladene Cloud-Datei ein PIF (lgc_pif_*) ist
+let cloudSnapshot  = null;   // Kopie der Cloud-Einträge beim Load (für 3-way merge in saveToCloud)
+let addMode        = 'pair'; // 'pair' | 'single'
 
 // ─── Typ-Farb-Palette (passend zu LifeguardClock.html) ────────────────────────────
 const COLOR_PALETTE = {
@@ -388,8 +389,10 @@ async function loadFromCloud(href) {
     cloudIsPIF = !!(json.version === 1 && json.userId && Array.isArray(json.entries));
     const rawLog = cloudIsPIF ? json.entries : (json.log || []);
     logData    = { ...json, log: normalizeLogEntries(rawLog) };
-    cloudFileUrl = fileUrl;
-    cloudDirty   = false;
+    cloudFileUrl  = fileUrl;
+    cloudDirty    = false;
+    // Snapshot der Cloud-Einträge merken für 3-way merge beim nächsten Save
+    cloudSnapshot = cloudIsPIF ? logData.log.map(e => ({ ...e })) : null;
     history = []; histIdx = -1; editingId = null; filterPerson = null;
     activeTab = 'table';
     document.querySelectorAll('.tab-btn').forEach(b =>
@@ -405,6 +408,30 @@ async function loadFromCloud(href) {
 // ─── Cloud: Speichern (PUT) ───────────────────────────────────────────────────
 const SAVE_TIMEOUT_MS = 20000;
 
+// 3-way merge: nimmt den frischen Cloud-Stand und applied darauf die Editor-Diffs
+// gegen den Snapshot vom Load (Adds, Edits, Deletes). Verhindert, dass Tablet-
+// Pushes (Auto-Stops, neue Stempel), die zwischen Load und Save passieren,
+// vom blinden PUT \u00FCberschrieben werden.
+function mergeWithFreshCloud(freshEntries, localEntries, snapshot) {
+  const snapIds  = new Set(snapshot.map(e => String(e.id)));
+  const localIds = new Set(localEntries.map(e => String(e.id)));
+  const deletedIds = new Set([...snapIds].filter(id => !localIds.has(id)));
+  const localById  = new Map(localEntries.map(e => [String(e.id), e]));
+
+  const result = [];
+  const seen   = new Set();
+  for (const e of freshEntries) {
+    const id = String(e.id);
+    if (deletedIds.has(id)) continue;          // Editor-L\u00F6schung respektieren
+    result.push(localById.get(id) || e);       // Editor-Edit oder Fresh-Version
+    seen.add(id);
+  }
+  for (const e of localEntries) {              // Editor-Hinzuf\u00FCgungen
+    if (!seen.has(String(e.id))) result.push(e);
+  }
+  return result;
+}
+
 async function saveToCloud() {
   if (!cloudFileUrl || !cloudDirty) return;
   const creds = getCloudCreds();
@@ -413,9 +440,29 @@ async function saveToCloud() {
   btn.disabled = true; btn.textContent = '\u23F3 Speichere\u2026';
   const ctrl = new AbortController();
   const timeoutId = setTimeout(() => ctrl.abort(), SAVE_TIMEOUT_MS);
+  let mergedAdded = 0;
   try {
-    const out = { ...logData, exported: new Date().toISOString(), count: logData.log.length };
-    if (cloudIsPIF) { out.entries = out.log; delete out.log; }
+    let outEntries = logData.log;
+
+    // Nur f\u00FCr PIF-Dateien (concurrent geschrieben von Tablet + Editor): 3-way merge
+    if (cloudIsPIF && cloudSnapshot) {
+      const freshResp = await fetch(cloudFileUrl, {
+        headers: { Authorization: cloudAuth(creds) },
+        cache: 'no-store',
+        signal: ctrl.signal,
+      });
+      if (freshResp.ok) {
+        const freshData = await freshResp.json();
+        const freshEntries = Array.isArray(freshData.entries) ? freshData.entries : [];
+        outEntries = mergeWithFreshCloud(freshEntries, logData.log, cloudSnapshot);
+        const editorIds = new Set(logData.log.map(e => String(e.id)));
+        mergedAdded = outEntries.filter(e => !editorIds.has(String(e.id))).length;
+      }
+    }
+
+    const out = { ...logData, exported: new Date().toISOString(), count: outEntries.length };
+    if (cloudIsPIF) { out.entries = outEntries; delete out.log; }
+    else            { out.log     = outEntries; }
     const r = await fetch(cloudFileUrl, {
       method: 'PUT',
       headers: { Authorization: cloudAuth(creds), 'Content-Type': 'application/json' },
@@ -424,6 +471,15 @@ async function saveToCloud() {
     });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     cloudDirty = false;
+    // Lokalen Stand auf das gemergte Ergebnis aktualisieren, damit nachfolgende
+    // Edits gegen den richtigen Snapshot diffen und die UI die Tablet-Adds zeigt
+    if (mergedAdded > 0) {
+      logData = { ...logData, log: outEntries };
+      pushHistory();
+      renderAll();
+      showToast(`Gespeichert. ${mergedAdded} neue Tablet-Eintr\u00E4ge \u00FCbernommen.`);
+    }
+    cloudSnapshot = cloudIsPIF ? outEntries.map(e => ({ ...e })) : null;
     syncCloudSaveBtn();
   } catch(e) {
     const msg = e.name === 'AbortError'
@@ -783,7 +839,7 @@ async function loadFile(file) {
     const isPIF = !!(json.version === 1 && json.userId && Array.isArray(json.entries));
     const rawLog = isPIF ? json.entries : (json.log || []);
     logData      = { ...json, log: normalizeLogEntries(rawLog) };
-    cloudFileUrl = null; cloudDirty = false; cloudIsPIF = isPIF;
+    cloudFileUrl = null; cloudDirty = false; cloudIsPIF = isPIF; cloudSnapshot = null;
     history = []; histIdx = -1; editingId = null; filterPerson = null;
     activeTab = 'table';
     document.querySelectorAll('.tab-btn').forEach(b =>
@@ -800,7 +856,7 @@ function newFile() {
   const today = new Date().toISOString().slice(0,10);
   logData = { version: 2, exported: new Date().toISOString(),
               logicalDay: today, count: 0, log: [] };
-  cloudFileUrl = null; cloudDirty = false; cloudIsPIF = false;
+  cloudFileUrl = null; cloudDirty = false; cloudIsPIF = false; cloudSnapshot = null;
   history = []; histIdx = -1; editingId = null; filterPerson = null;
   activeTab = 'table';
   document.querySelectorAll('.tab-btn').forEach(b =>

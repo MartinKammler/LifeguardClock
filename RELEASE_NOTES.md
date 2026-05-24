@@ -1,53 +1,74 @@
-# Release Notes – LifeguardClock v1.3.2
+# Release Notes – LifeguardClock v1.3.3
 
-## Editor-Validierung: False-Positives bei Auto-Stops behoben
+## Editor: PIF-Speichern überschreibt keine Tablet-Pushes mehr
 
 ---
 
 ## Überblick
 
-Hotfix auf v1.3.1. Die Validierung im Editor („☁ Alle prüfen") hat Sessions
-fälschlich als „Vergessen auszustempeln" oder „Doppelt eingestempelt" gemeldet,
-obwohl in der Tabellen-Ansicht alle Stempel sauber gepaart waren. Auslöser war
-ein zu aggressiver Filter, der alle Einträge mit `auto: true` vor der Validierung
-verworfen hat — inklusive der legitimen Auto-Stops, die Sessions bei
-Zeitfenster-Ende oder mutex-Konflikt automatisch beenden.
+Hotfix auf v1.3.2. Bisher hat der Editor beim Klick auf „☁ Speichern" die
+PIF-Datei in der Cloud komplett mit dem aktuellen Buffer überschrieben —
+Auto-Stops und Live-Stempel, die das Tablet zwischen Editor-Load und -Save
+gepusht hat, gingen dabei verloren.
+
+Beobachtbares Symptom: Bei Nutzern, deren Daten kurz vor einer Editor-Session
+am Tablet noch verändert wurden (z.B. 6h-Auto-Stop), fehlten diese Einträge
+nach dem Editor-Save komplett im PIF. Über alle 48 PIFs hinweg lag die
+Auto-Stop-Quote bei 0,4 % — bei einer 6h/2h-Hardlimit-App müsste es
+deutlich höher sein.
 
 ---
 
 ## Was geändert wurde
 
-- **`editor-app.js – fetchAndValidate()`**: Der Filter `filter(e => !e?.auto)`
-  vor `normalizeLogEntries` wurde entfernt. Auto-Einträge werden jetzt
-  mitgewertet, da sie echte Zeitpunkte repräsentieren und die Pair-Validierung
-  korrekt schließen.
-- **Service Worker**: `CACHE_NAME` auf `lgc-shell-v38` erhöht.
-- **`APP_VERSION = '1.3.2'`**.
+**`editor-app.js – saveToCloud()`** verwendet jetzt 3-way merge:
+
+1. Beim Cloud-Load (`loadFromCloud`) wird ein Snapshot der geladenen
+   PIF-Einträge gemerkt (`cloudSnapshot`).
+2. Beim Save wird der aktuelle Cloud-Stand frisch geladen.
+3. Editor-Diffs gegen den Snapshot werden auf den frischen Cloud-Stand
+   appliziert:
+   - **Adds** (im Editor neu) → werden hinzugefügt
+   - **Edits** (im Editor verändert) → überschreiben die Cloud-Version
+   - **Löschungen** (im Editor entfernt) → werden im PUT weggelassen
+4. Tablet-Adds, die im frischen Cloud-Stand neu sind (nicht im Snapshot,
+   nicht in den Editor-Daten), bleiben **erhalten**.
+5. Wurden Tablet-Adds übernommen, wird die Editor-UI aktualisiert (Toast:
+   „Gespeichert. N neue Tablet-Einträge übernommen.") und die History
+   ergänzt.
+
+**Service Worker:** `CACHE_NAME → lgc-shell-v39`. **`APP_VERSION → 1.3.3`**.
 
 ---
 
-## Auswirkung auf Reports im Validierungs-Panel
+## Bekannte Einschränkung
 
-Sessions, die per Auto-Stop beendet wurden (z.B. Sani-Dienst läuft bis
-Zeitfenster-Ende 19:30 Uhr), werden jetzt korrekt als geschlossen gewertet.
-Dadurch verschwinden bisher fälschlich gemeldete `open-start`- und
-`double-start`-Issues.
+Editor-Löschungen sind weiterhin **nicht sticky**. Wenn der Editor einen
+Eintrag löscht, hat das Tablet ihn weiterhin lokal und pushed ihn beim
+nächsten Stempelvorgang wieder hoch. Das ist konservatives Verhalten
+(„nichts geht verloren"), aber unbequem.
 
-Echte Issues (manuell gestempelter Start ohne Stop, zwei manuelle Starts
-hintereinander ohne Stop) werden weiterhin korrekt erkannt.
+→ Wird mit **v1.3.4** über das Tombstone-Pattern (soft-delete via
+`deleted: true`-Flag im Eintrag) gelöst. Dann respektieren Tablet UND Editor
+die Löschmarkierung, und die Re-Push-Schleife ist beendet.
 
 ---
 
 ## Datenmigration
 
-**Keine.** Reine Client-Änderung an der Validierungs-Logik.
+**Keine.** Reine Client-Logik. Alte PIFs werden unverändert geladen, die
+3-way-Merge-Logik greift nur für PIF-Dateien (`lgc_pif_*.json`) — alte
+Single-Writer-Backups verhalten sich wie bisher.
 
 ---
 
 ## Restrisiken
 
-- Wenn ein Auto-Stop fehlerhaft erzeugt wurde (z.B. doppelt), wird das jetzt
-  vom Editor als doppelter Stop sichtbar — bisher war es unsichtbar. Sollte
-  äußerst selten sein, kein Datenverlust.
-- Die übrigen Save-Pfade ohne Timeout (`savePifHrefs`, `_saveEntriesToCloudPif`,
-  `runMonthCleanupCloud`) bleiben unverändert — werden mit v1.4 gehärtet.
+- 3-way merge ist robust gegen den häufigsten Race (Tablet pushed Auto-Stop
+  während Editor offen ist). Es bleibt aber ein Mini-Fenster zwischen
+  „freshCloud GET" und „PUT" — passiert dort ein weiterer Tablet-Push, wird
+  dieser von unserem PUT überschrieben. ETag-Concurrency würde das letzte
+  Prozent decken (v1.4).
+- Andere Save-Pfade (`savePifHrefs` in der Validierung, `_saveEntriesToCloudPif`
+  im Mehrpersonen-Modal, `runMonthCleanupCloud`) bleiben unverändert und
+  haben weiterhin die alte Blind-Write-Semantik.
