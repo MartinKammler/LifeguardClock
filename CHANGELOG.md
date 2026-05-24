@@ -4,6 +4,27 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.3.2] – 2026-05-24
+
+### Behoben
+
+- **Editor-Validierung: keine False-Positives mehr durch Auto-Stops** (`editor-app.js`):
+  `fetchAndValidate` hat alle Einträge mit `auto: true` vor dem Walken gefiltert.
+  Damit fielen legitime Auto-Stops (Zeitfenster-Ende, mutex) weg und Sessions
+  wurden fälschlich als „Vergessen auszustempeln" oder „Doppelt eingestempelt"
+  markiert. Auto-Einträge werden jetzt mitgewertet — die Paarung stimmt mit der
+  Tabellen-Ansicht überein.
+
+### Service Worker
+
+- `CACHE_NAME` auf `lgc-shell-v38` erhöht.
+
+### Version
+
+- `APP_VERSION = '1.3.2'`
+
+---
+
 ## [1.3.1] – 2026-05-23
 
 ### Behoben
