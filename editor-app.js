@@ -936,6 +936,7 @@ function validatePairs(log) {
   const issues = new Set();
   const groups = {};
   for (const e of log) {
+    if (e.deleted) continue;  // Tombstones nicht mitwerten — sonst False-Positives auf Live-Pairs
     const k = `${e.nutzer}|${e.typ}`;
     if (!groups[k]) groups[k] = [];
     groups[k].push(e);
