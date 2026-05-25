@@ -4,6 +4,39 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.3.6] – 2026-05-25
+
+### Behoben
+
+- **Validierungs-Save (`savePifHrefs`)** schreibt nicht mehr blind, sondern
+  re-GETtet jeden PIF vor dem PUT und appliziert die Editor-Diffs (Adds,
+  Edits, Tombstones) gegen den Snapshot vom Validation-Load. Tablet-Pushes,
+  die seit „☁ Alle prüfen" passiert sind, überleben den Save.
+- **Monats-Cleanup (`runMonthCleanupCloud`)** macht 3-way merge pro
+  modifiziertem PIF — gleiche Logik wie `saveToCloud` und `savePifHrefs`.
+  Das Bulk-Load-Window zum Write ist substanziell; Tablet-Pushes in der
+  Zwischenzeit gehen jetzt nicht mehr verloren.
+- **Cleanup-Tombstone-Detektion**: Nachdem v1.3.5 `removeShortPairs` und
+  `removeOrphanStops` auf Tombstones umgestellt hatte, war
+  `cleaned.length !== orig.length` immer false → die Cleanup-Statistik
+  zeigte „alle Einträge sind korrekt" obwohl Kurzpaare gefunden wurden.
+  Neue Helper-Funktion `newlyTombstoned(orig, cleaned)` detektiert
+  korrekt frisch markierte Tombstones. Confirm-Text angepasst auf „als
+  gelöscht markiert (Tombstone, im PIF erhalten)".
+- **`_saveEntriesToCloudPif` (Mehrpersonen-Modal)** macht ID-Dedup:
+  Einträge mit IDs, die schon in der Cloud-PIF stehen, werden nicht doppelt
+  eingefügt — schützt vor Duplikaten bei Double-Click oder Retry.
+
+### Service Worker
+
+- `CACHE_NAME` auf `lgc-shell-v42` erhöht.
+
+### Version
+
+- `APP_VERSION = '1.3.6'`
+
+---
+
 ## [1.3.5] – 2026-05-25
 
 ### Hinzugefügt

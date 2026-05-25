@@ -1,104 +1,88 @@
-# Release Notes – LifeguardClock v1.3.5
+# Release Notes – LifeguardClock v1.3.6
 
-## Tombstones — Editor-Löschungen bleiben jetzt sticky
+## Restliche Save-Pfade gehärtet: 3-way merge + Cleanup-Fix
 
 ---
 
 ## Überblick
 
-Folge-Release zu v1.3.3 (3-way merge in `saveToCloud`). Damit ist die
-zweite Hälfte der „Auto-Stops verschwinden wieder"-Problematik gelöst:
-
-Bisher löschte der Editor Einträge physisch aus dem PIF. Das Tablet hatte
-sie weiterhin lokal und pushte sie beim nächsten Stempel wieder hoch —
-Endlosschleife. v1.3.5 markiert gelöschte Einträge stattdessen mit
-`deleted: true` (Tombstone). Die Markierung bleibt im PIF, das Tablet
-übernimmt sie beim nächsten Pull, und die Re-Push-Schleife ist beendet.
-
----
-
-## Datenformat (rückwärtskompatibel)
-
-```json
-{
-  "id": 1779543772022.4177,
-  "nutzer": "Melanie Stahr",
-  "typ": "sanitaetsdienst",
-  "aktion": "stop",
-  "zeitstempel": "2026-05-23T13:42:44.598Z",
-  "auto": true,
-  "dauer_ms": 21600000,
-  "deleted": true,
-  "deletedAt": "2026-05-25T11:23:45.000Z"
-}
-```
-
-Alte PIFs ohne `deleted`-Feld bleiben unverändert nutzbar — `!entry.deleted`
-ist für `undefined` gleich `true`, alle Einträge gelten als live.
+Folge zu v1.3.5 (Tombstones). Behebt einen Folge-Bug in der Cleanup-
+Statistik und zieht 3-way merge auch durch die anderen Save-Pfade —
+`savePifHrefs` (Validierung) und `runMonthCleanupCloud` (Monatsbereinigung).
 
 ---
 
 ## Was geändert wurde
 
-**Editor (`editor-app.js`)**:
-- `deleteEntry`, `applyDoubleStartFix`, `applyDeleteFix` setzen `deleted: true`
-  statt zu filtern.
-- `removeShortPairs` und `removeOrphanStops` (Cleanup-Aktionen) erzeugen
-  Tombstones statt physischer Löschungen.
-- Display-, Validation- und Pair-Detection-Pfade (`visibleLog`,
-  `renderPersonFilter`, `populateTypSelect`, `buildValidationIssues`,
-  `analyzeAnwesenheitCoverage`, `findPairedStart`, `findNextPairedStop`,
-  `_anwesenheitNeeded`, `addSingle`, `saveEdit`) überspringen Tombstones.
+**`editor-app.js – savePifHrefs()`**
 
-**Tablet (`lifeguardclock.js`)**:
-- Aktivitäts-/Dauer-Berechnungen (`findLogKeyForOpenStart`, `calcDuration`,
-  `calcDurationMs`, `getTypeStartMs`, `rebuildStateFromLog`) ignorieren
-  Tombstones — gelöschte Starts gelten als nicht aktiv.
-- Hour-Aggregation (`computeHours`, `computeHoursFromPIFs`) zählt
-  Tombstones nicht mehr.
-- `renderAdmin` und CSV-Export blenden Tombstones aus.
-- Admin-Edit-Modal setzt Tombstones beim Speichern statt zu entfernen.
-- `pushUserPif` Auto-Stop-Suppression respektiert Tombstones: ein
-  gelöschter manueller Stop blockiert keinen Auto-Stop mehr.
-- **`mergeUserEntries` überträgt Cloud-Tombstones auf lokale Einträge**:
-  Wenn der Editor woanders einen Eintrag tombstoned hat, übernimmt das
-  Tablet das beim nächsten Pull.
+Bisher blinder PUT pro PIF. Jetzt:
+1. Beim `fetchAndValidate` wird zusätzlich ein `validationPifSnapshot`
+   gespeichert (Kopie der Cloud-Einträge beim Load).
+2. Beim Save: pro href ein `GET fresh` → `mergeWithFreshCloud(fresh,
+   cache, snapshot)` → PUT.
+3. Tablet-Pushes, die seit „☁ Alle prüfen" passiert sind, bleiben im PIF
+   erhalten — Editor-Korrekturen werden trotzdem angewendet.
 
-**Admin-Import (`admin-app.js`)**:
-- Auto-Stop-Suppression beim PIF-Import respektiert Tombstones (analog
-  Tablet).
+**`editor-app.js – runMonthCleanupCloud()`**
 
-**Service Worker:** `CACHE_NAME → lgc-shell-v41`.
-**`APP_VERSION → 1.3.5`**.
+Bisher blinde Bulk-PUTs nach Analyse. Jetzt:
+1. Beim Bulk-Load wird `snapshotMap[href]` mit der frischen Cloud-Version
+   befüllt.
+2. Vor jedem PUT eines modifizierten PIFs wird ein frisches `GET` gemacht
+   und mit `mergeWithFreshCloud` auf den modifizierten Stand gemerged.
+3. Das Bulk-Cleanup-Window kann je nach Datenmenge mehrere Sekunden
+   dauern — alle Tablet-Pushes in der Zwischenzeit überleben.
 
----
+**`editor-app.js – Cleanup-Statistik-Fix**
 
-## Vorgesehenes Verhalten
+v1.3.5 hat `removeShortPairs` und `removeOrphanStops` auf Tombstones
+umgestellt — die Array-Länge bleibt dadurch gleich (`orig.length ===
+cleaned.length`). Die Cleanup-Funktionen prüften aber genau diese
+Längengleichheit und meldeten daher fälschlich „Alle Einträge sind im
+richtigen Monats-File ✓", obwohl Kurzpaare gefunden wurden.
 
-- Editor-Lösch-Button → Eintrag wird tombstoned, verschwindet aus der
-  Tabelle, bleibt im PIF mit `deleted: true`.
-- Tablet pushed nicht mehr re — ID ist in Cloud schon vorhanden.
-- Tablet pulled → lokaler Eintrag wird auch tombstoned (UI-Konsistenz).
-- Stundenzähler ignorieren Tombstones → Stunden bleiben korrekt.
-- Auto-Stop kann auch dann gepusht werden, wenn der Editor einen früheren
-  manuellen Stop gelöscht hat.
+Neue Helper-Funktion `newlyTombstoned(orig, cleaned)` vergleicht die
+`deleted`-Flags vor/nach Cleanup und gibt die frisch markierten Einträge
+zurück. Confirm-Text angepasst auf „als gelöscht markiert (Tombstone, im
+PIF erhalten)".
+
+**`editor-app.js – _saveEntriesToCloudPif()`**
+
+Bisher: Einträge wurden ungeprüft an die Cloud-PIF angehängt. Bei Retry
+oder Double-Click konnten Duplikate entstehen.
+
+Jetzt: ID-Dedup vor dem Append — Einträge mit IDs, die schon in der Cloud
+stehen, werden übersprungen.
+
+**Service Worker:** `CACHE_NAME → lgc-shell-v42`.
+**`APP_VERSION → 1.3.6`**.
 
 ---
 
 ## Datenmigration
 
-**Keine.** Datenformat ist additiv. Bestehende PIFs ohne `deleted`-Felder
-verhalten sich unverändert.
+**Keine.** Reine Save-Pfad-Härtung. Bestehende PIFs bleiben unverändert.
 
 ---
 
-## Bekannte Einschränkung
+## Was die v1.3.x-Serie jetzt komplett abdeckt
 
-- PIFs wachsen mit der Zeit um Tombstones an. Bei einer Person mit vielen
-  Korrekturen können das pro Monat einige KB zusätzlich sein. Eine
-  separate „älter als X Monate physisch aufräumen"-Funktion ist nicht
-  Teil dieses Release und kann später als Wartungsskript ergänzt werden.
-- Die anderen Save-Pfade (`savePifHrefs` in der Validierung,
-  `_saveEntriesToCloudPif`, `runMonthCleanupCloud`) haben weiterhin kein
-  3-way-Merge — Tombstones überleben dort aber, weil sie als normale
-  Entry-Felder mitgeschrieben werden.
+| Save-Pfad | Verhalten ab v1.3.6 |
+|---|---|
+| `saveToCloud` (Editor-Tabelle) | 3-way merge (seit v1.3.3) |
+| `savePifHrefs` (Validierung) | 3-way merge (neu in v1.3.6) |
+| `runMonthCleanupCloud` (Bulk-Cleanup) | 3-way merge pro PIF (neu in v1.3.6) |
+| `_saveEntriesToCloudPif` (Mehrpersonen-Modal) | Read-Modify-Write + ID-Dedup (neu in v1.3.6) |
+| Editor-Löschungen | Tombstones (seit v1.3.5) |
+| Tablet → Cloud Tombstone-Sync | Cloud-Tombstones übernommen (seit v1.3.5) |
+| Auto-Stop-Suppression | ignoriert Tombstones (seit v1.3.5) |
+
+---
+
+## Restrisiken
+
+- Zwischen `GET fresh` und `PUT` bleibt ein Mini-Race-Window (ohne
+  ETag-Concurrency). Passiert dort ein weiterer Tablet-Push, wird er
+  überschrieben. ETag würde das letzte Prozent decken — bleibt für v1.4.
+- PIFs wachsen mit Tombstones langsam an (siehe v1.3.5).
