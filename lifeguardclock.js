@@ -156,7 +156,7 @@ function getDeviceId() {
   return id;
 }
 const DEVICE_ID   = getDeviceId();
-const APP_VERSION = '1.3.6';
+const APP_VERSION = '1.3.7';
 
 /* ── Proxy-Erkennung (admin-server.py auf localhost) ─────────
    Wenn die App über den lokalen Python-Proxy läuft, werden alle
@@ -1457,6 +1457,30 @@ function clearCloudErrors() {
   updateCloudStatus();
 }
 
+// ── PIF-Sync Status (getrennt von syncToCloud, weil pushUserPif separat läuft) ──
+function getPifLastOk() { return localStorage.getItem('lgc_pif_last_ok') || null; }
+function getPifErrLog() {
+  try { return JSON.parse(localStorage.getItem('lgc_pif_errors') || '[]'); }
+  catch { return []; }
+}
+function markPifOk() {
+  localStorage.setItem('lgc_pif_last_ok', new Date().toISOString());
+  // Bei Erfolg: keine automatische Fehler-Löschung — Fehler bleiben sichtbar bis
+  // der User sie manuell schließt (analog cloud-errors).
+  updateCloudStatus();
+}
+function addPifErr(msg) {
+  const log = getPifErrLog();
+  log.unshift({ ts: new Date().toISOString(), msg });
+  if (log.length > 20) log.length = 20;
+  localStorage.setItem('lgc_pif_errors', JSON.stringify(log));
+  updateCloudStatus();
+}
+function clearPifErrors() {
+  localStorage.removeItem('lgc_pif_errors');
+  updateCloudStatus();
+}
+
 // ── WebDAV helpers ───────────────────────────────────────────
 function cloudDavBase(cfg) {
   if (IS_PROXY) return `/remote.php/dav/files/${encodeURIComponent(cfg.user)}/LifeguardClock`;
@@ -1697,9 +1721,10 @@ async function pushUserPif(userId, month = todayISO().slice(0, 7)) {
     await ensureCloudFolder(cfg);
     const resp = await fetch(pifUrl, { method: 'PUT', headers: cloudHeaders(cfg), body: payload });
     if (!resp.ok) throw new Error(`PIF ${userId}/${month}: HTTP ${resp.status}`);
+    markPifOk();
     return true;
   } catch (e) {
-    addCloudErr(e?.message || `PIF ${userId}/${month}: Sync fehlgeschlagen`);
+    addPifErr(e?.message || `PIF ${userId}/${month}: Sync fehlgeschlagen`);
     return false;
   }
 }
@@ -1724,14 +1749,20 @@ async function fetchUserPif(userId) {
   const base = cloudDavBase(cfg);
   const hdrs = cloudHeaders(cfg);
   let changed = false;
+  let anyFetched = false;
   for (const mon of months) {
     try {
       const resp = await fetch(`${base}/lgc_pif_${userId}_${mon}.json`, { headers: hdrs, cache: 'no-store' });
-      if (!resp.ok) continue;
+      if (resp.status === 404) { anyFetched = true; continue; }  // 404 ist OK (PIF noch nicht erstellt)
+      if (!resp.ok) throw new Error(`PIF ${userId}/${mon}: HTTP ${resp.status}`);
+      anyFetched = true;
       const data = await resp.json();
       if (mergeUserEntries(data.entries)) changed = true;
-    } catch {}
+    } catch (e) {
+      addPifErr(e?.message || `PIF ${userId}/${mon}: Fetch fehlgeschlagen`);
+    }
   }
+  if (anyFetched) markPifOk();
   if (changed) {
     rebuildStateFromLog(userId);
     if (currentUser?.id === userId) {
@@ -2150,22 +2181,28 @@ function updateCloudStatus() {
   const cfg        = getCloudConfig();
   const lastOk     = getCloudLastOk();
   const errLog     = getCloudErrLog();
-  const hasErrors  = errLog.length > 0;
+  const pifLastOk  = getPifLastOk();
+  const pifErrLog  = getPifErrLog();
+  const hasErrors    = errLog.length > 0;
+  const hasPifErrors = pifErrLog.length > 0;
   const pending    = hasPendingCloudData();
   const configured = isCloudConfigured(cfg);
 
   // Only show alerts if credentials are set and connection was established before
-  const showAlerts = configured && !!lastOk;
+  const showAlerts = configured && (!!lastOk || !!pifLastOk);
 
   const lastStr = lastOk
-    ? `Letzter Sync: ${new Date(lastOk).toLocaleString('de-DE')}`
-    : 'Noch kein Sync';
+    ? `Letzter Device-Sync: ${new Date(lastOk).toLocaleString('de-DE')}`
+    : 'Noch kein Device-Sync';
+  const pifLastStr = pifLastOk
+    ? `Letzter PIF-Sync: ${new Date(pifLastOk).toLocaleString('de-DE')}`
+    : 'Noch kein PIF-Sync';
 
   let dotClass, stateStr;
   if (!configured) { dotClass = 'warn'; stateStr = 'Nicht konfiguriert'; }
-  else if (hasErrors && showAlerts) { dotClass = 'err'; stateStr = 'Fehler aufgetreten'; }
+  else if ((hasErrors || hasPifErrors) && showAlerts) { dotClass = 'err'; stateStr = 'Fehler aufgetreten'; }
   else if (pending && showAlerts)   { dotClass = 'warn'; stateStr = 'Ausstehend'; }
-  else if (lastOk)                  { dotClass = 'ok';   stateStr = 'OK'; }
+  else if (lastOk || pifLastOk)     { dotClass = 'ok';   stateStr = 'OK'; }
   else                              { dotClass = 'warn'; stateStr = 'Nicht getestet'; }
 
   // Pending banner
@@ -2176,11 +2213,11 @@ function updateCloudStatus() {
               data-cloud-action="sync">Jetzt &uuml;bertragen</button>
     </div>` : '';
 
-  // Error banner with log
+  // Error banner with log (Device-Sync)
   const errBanner = (showAlerts && hasErrors) ? `
     <div class="cloud-err-banner">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-        <span>&#x26A0; ${errLog.length} fehlgeschlagene &Uuml;bertragung${errLog.length > 1 ? 'en' : ''}</span>
+        <span>&#x26A0; ${errLog.length} fehlgeschlagene Device-&Uuml;bertragung${errLog.length > 1 ? 'en' : ''}</span>
         <button class="btn-usr-cancel" style="height:26px;padding:0 10px;font-size:11px;border-color:var(--red);color:var(--red)"
                 data-cloud-action="clear-errors">Fehler l&ouml;schen</button>
       </div>
@@ -2194,18 +2231,42 @@ function updateCloudStatus() {
       </div>
     </div>` : '';
 
+  // PIF-Sync-Banner (eigener Fehlertopf — PIFs sind die operativen Nutzerdaten,
+  // separat vom Device-Backup-Log, das syncToCloud schreibt)
+  const pifErrBanner = (showAlerts && hasPifErrors) ? `
+    <div class="cloud-err-banner">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <span>&#x26A0; ${pifErrLog.length} PIF-Sync-Fehler (Nutzerdaten!)</span>
+        <button class="btn-usr-cancel" style="height:26px;padding:0 10px;font-size:11px;border-color:var(--red);color:var(--red)"
+                data-cloud-action="clear-pif-errors">PIF-Fehler l&ouml;schen</button>
+      </div>
+      <div class="cloud-err-log">
+        ${pifErrLog.slice(0, 5).map(e => `
+          <div class="cloud-err-entry">
+            <span class="cloud-err-ts">${new Date(e.ts).toLocaleString('de-DE')}</span>
+            <span>${escHtml(e.msg)}</span>
+          </div>`).join('')}
+        ${pifErrLog.length > 5 ? `<div style="color:var(--text-3);font-size:11px">… und ${pifErrLog.length - 5} weitere</div>` : ''}
+      </div>
+    </div>` : '';
+
   el.innerHTML = `
     <div class="cloud-status-row">
       <div class="cloud-dot ${dotClass}"></div>
       <span style="color:var(--text-2)">${stateStr}</span>
-      <span style="color:var(--text-3);margin-left:auto">${lastStr}</span>
+    </div>
+    <div class="cloud-status-row" style="font-size:11px;color:var(--text-3);margin-top:4px;display:flex;gap:12px;flex-wrap:wrap">
+      <span>${lastStr}</span>
+      <span>${pifLastStr}</span>
     </div>
     ${pendingBanner}
     ${errBanner}
+    ${pifErrBanner}
     <div class="cloud-note">
       Tipp: Verwende ein Nextcloud <strong>App-Passwort</strong> (Einstellungen &rarr; Sicherheit),
       nicht dein Hauptpasswort. Dateien landen im Ordner <code>LifeguardClock/</code>
-      als <code>lgc_${DEVICE_ID}_DATUM.json</code>.
+      als <code>lgc_${DEVICE_ID}_DATUM.json</code> (Device-Backup) und
+      <code>lgc_pif_NUTZER_MONAT.json</code> (PIF, operativ).
     </div>`;
 }
 
@@ -2752,17 +2813,22 @@ function showAdminPwPrompt() {
 
   // Cloud-Status & Geräte-ID im Hint anzeigen
   const hint = document.getElementById('admin-pw-hint');
-  const cfg  = getCloudConfig();
-  const lastOk = getCloudLastOk();
-  const errs   = getCloudErrLog();
+  const cfg      = getCloudConfig();
+  const lastOk   = getCloudLastOk();
+  const errs     = getCloudErrLog();
+  const pifOk    = getPifLastOk();
+  const pifErrs  = getPifErrLog();
   let cloudLine;
   if (!isCloudConfigured(cfg)) {
     cloudLine = '☁ Cloud nicht konfiguriert';
-  } else if (lastOk) {
-    const t = new Date(lastOk).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-    cloudLine = `☁ Sync OK – ${t}`;
+  } else if (pifErrs.length) {
+    cloudLine = `☁ PIF-Fehler: ${pifErrs[0].msg || pifErrs[0]}`;
   } else if (errs.length) {
-    cloudLine = `☁ Fehler: ${errs[errs.length - 1].msg || errs[errs.length - 1]}`;
+    cloudLine = `☁ Device-Fehler: ${errs[0].msg || errs[0]}`;
+  } else if (pifOk || lastOk) {
+    const stamp = pifOk || lastOk;
+    const t = new Date(stamp).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    cloudLine = `☁ Sync OK – ${t}`;
   } else {
     cloudLine = '☁ Noch kein Sync';
   }
@@ -3301,11 +3367,44 @@ document.getElementById('btn-export').addEventListener('click', () => {
   showToast(`${log.length} Einträge exportiert`);
 });
 
+// Sammelt alle lokalen Logs + Backups + State in eine JSON und stößt einen
+// Download an. Wird vor destruktiven Wipes aufgerufen, damit pending Pushes
+// (z.B. AUTO-Stops die noch nicht in der Cloud-PIF sind) nicht unwiederbringlich
+// verloren gehen.
+function downloadFullLocalBackup(label) {
+  const dump = {};
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (!k) continue;
+    if (k.startsWith('lgc_log_') || k.startsWith('lgc_backup_') ||
+        k === 'lgc_state' || k === 'lgc_users') {
+      dump[k] = localStorage.getItem(k);
+    }
+  }
+  const json = JSON.stringify({
+    exported:  new Date().toISOString(),
+    deviceId:  DEVICE_ID,
+    label:     label || 'pre-wipe',
+    storage:   dump,
+  }, null, 2);
+  const ts   = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
+  const blob = new Blob([json], { type: 'application/json' });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href     = url;
+  a.download = `lgc_backup_${DEVICE_ID}_${ts}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 document.getElementById('btn-clr').addEventListener('click', () => {
-  showConfirm('Alle Protokolleinträge unwiderruflich löschen?', () => {
+  showConfirm('Alle Protokolleinträge des aktuellen Monats unwiderruflich löschen?\n\nVor der Löschung wird automatisch ein JSON-Backup heruntergeladen.', () => {
+    downloadFullLocalBackup('btn-clr-current-month');
     saveLog([]);
     renderAdmin();
-    showToast('Protokoll geleert');
+    showToast('Protokoll geleert (Backup wurde heruntergeladen)');
   });
 });
 
@@ -3343,11 +3442,13 @@ document.getElementById('btn-clearstamps').addEventListener('click', () => {
     `• Nutzer & PINs\n` +
     `• Cloud-Zugangsdaten & Sync\n` +
     `• Admin-Passwort\n` +
-    `• Zeitfenster & Typ-Konfiguration`,
+    `• Zeitfenster & Typ-Konfiguration\n\n` +
+    `Vor der Löschung wird automatisch ein JSON-Backup heruntergeladen.`,
     () => {
+      downloadFullLocalBackup('btn-clearstamps');
       clearStampData();
       renderAdmin();
-      showToast('Alle Stempeldaten gelöscht');
+      showToast('Alle Stempeldaten gelöscht (Backup wurde heruntergeladen)');
     }
   );
 });
@@ -3358,7 +3459,7 @@ function resetAllLocalData() {
   const keep = new Set([
     'lgc_device_id', 'lgc_cloud', 'lgc_config_cloud',
     'lgc_users', 'lgc_zeitfenster',
-    'lgc_cloud_last_ok', 'lgc_cloud_last',
+    'lgc_cloud_last_ok', 'lgc_cloud_last', 'lgc_pif_last_ok',
   ]);
   const toDelete = [];
   for (let i = 0; i < localStorage.length; i++) {
@@ -3371,11 +3472,12 @@ function resetAllLocalData() {
 document.getElementById('btn-reset').addEventListener('click', () => {
   const year = todayISO().slice(0, 4);
   showConfirm(
-    `Gerät vollständig zurücksetzen?\n\nGelöscht werden:\n• Alle Protokolle (lgc_log_*)\n• Alle lokalen Backups\n• Aktive Stempel-Zustände\n\nErhalten bleiben:\n• Nutzer & PINs\n• Cloud-Zugangsdaten\n• Gerät-ID\n\nAktuelle Saison: ${year}`,
+    `Gerät vollständig zurücksetzen?\n\nGelöscht werden:\n• Alle Protokolle (lgc_log_*)\n• Alle lokalen Backups\n• Aktive Stempel-Zustände\n\nErhalten bleiben:\n• Nutzer & PINs\n• Cloud-Zugangsdaten\n• Gerät-ID\n\nAktuelle Saison: ${year}\n\nVor dem Zurücksetzen wird automatisch ein JSON-Backup heruntergeladen.`,
     () => {
+      downloadFullLocalBackup('btn-reset');
       resetAllLocalData();
       renderAdmin();
-      showToast('Gerät zurückgesetzt');
+      showToast('Gerät zurückgesetzt (Backup wurde heruntergeladen)');
     }
   );
 });
@@ -3993,6 +4095,7 @@ document.getElementById('cloud-section')?.addEventListener('click', e => {
   if (action === 'pull-config')   pullConfigFromCloud();
   if (action === 'reset-config')  resetConfigCloud();
   if (action === 'clear-errors')  clearCloudErrors();
+  if (action === 'clear-pif-errors') clearPifErrors();
 });
 
 // User-Verwaltung: alle Buttons mit data-user-action
