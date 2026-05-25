@@ -640,6 +640,14 @@ function applyAnwesenheitCheck(pifMap, modifiedPifs, newPifs) {
   return totalAdded;
 }
 
+// Liefert Einträge, die im cleaned-Array neu als deleted markiert sind (verglichen
+// mit orig). Wird gebraucht, weil removeShortPairs/removeOrphanStops Tombstones
+// erzeugen statt zu löschen — orig.length und cleaned.length sind dann immer gleich.
+function newlyTombstoned(orig, cleaned) {
+  const wasDeleted = new Map(orig.map(e => [String(e.id), !!e.deleted]));
+  return cleaned.filter(c => c.deleted && !wasDeleted.get(String(c.id)));
+}
+
 async function runMonthCleanupCloud() {
   const creds = getCloudCreds();
   if (!creds) { showToast('Keine Cloud-Zugangsdaten gefunden.'); return; }
@@ -661,12 +669,18 @@ async function runMonthCleanupCloud() {
 
     if (pifHrefs.length === 0) { showToast('Keine PIF-Dateien gefunden.'); return; }
 
-    const pifMap = {};
+    const pifMap      = {};
+    const snapshotMap = {};  // Cloud-Stand beim Load — für 3-way merge beim Write
+    const urlByHref   = {};
     await Promise.all(pifHrefs.map(async href => {
       const url = IS_PROXY ? href : creds.url.trim().replace(/\/$/, '') + (href.startsWith('/') ? href : '/' + href);
+      urlByHref[href] = url;
       try {
         const r = await fetch(url, { headers: { Authorization: auth }, cache: 'no-store' });
-        if (r.ok) pifMap[href] = await r.json();
+        if (r.ok) {
+          pifMap[href]      = await r.json();
+          snapshotMap[href] = (pifMap[href].entries || []).map(e => ({ ...e }));
+        }
       } catch {}
     }));
 
@@ -676,12 +690,13 @@ async function runMonthCleanupCloud() {
     for (const [key, pif] of Object.entries(pifMap)) {
       const orig    = pif.entries || [];
       const cleaned = removeShortPairs(orig, MIN_PAIR_DURATION_MS);
-      if (cleaned.length !== orig.length) {
-        totalRemoved += orig.length - cleaned.length;
-        const cleanedIds = new Set(cleaned.map(e => String(e.id)));
-        const removed    = orig.filter(e => !cleanedIds.has(String(e.id)));
-        const starts = removed.filter(e => e.aktion === 'start');
-        const stops  = removed.filter(e => e.aktion === 'stop');
+      // removeShortPairs tombstoned statt zu löschen — die Längen sind gleich.
+      // Detektiere stattdessen neu-tombstonete Einträge.
+      const tombstoned = newlyTombstoned(orig, cleaned);
+      if (tombstoned.length > 0) {
+        totalRemoved += tombstoned.length;
+        const starts = tombstoned.filter(e => e.aktion === 'start');
+        const stops  = tombstoned.filter(e => e.aktion === 'stop');
         for (const s of starts) {
           const t = stops.find(e => e.nutzer === s.nutzer && e.typ === s.typ);
           if (!t) continue;
@@ -706,16 +721,31 @@ async function runMonthCleanupCloud() {
     if (totalRemoved > 0) {
       const list = removedPairLines.map(l => `• ${l}`).join('\n');
       if (!confirm(
-        `${totalRemoved} Kurzstempel-Paar${totalRemoved !== 1 ? 'e' : ''} (unter 15 Minuten) werden unwiderruflich gelöscht:\n\n${list}\n\nFortfahren?`
+        `${totalRemoved} Kurzstempel-Paar${totalRemoved !== 1 ? 'e' : ''} (unter 15 Minuten) werden als gelöscht markiert (Tombstone, im PIF erhalten):\n\n${list}\n\nFortfahren?`
       )) return;
     }
 
     const hdrs = { Authorization: auth, 'Content-Type': 'application/json' };
+    // 3-way merge pro modifiziertem PIF: erst frischen Stand holen, lokale Diffs
+    // gegen Snapshot applizieren, dann PUT. Tablet-Pushes seit dem Bulk-Load überleben.
     await Promise.all([
-      ...Object.entries(modifiedPifs).map(([href, pif]) => {
-        const url = IS_PROXY ? href : creds.url.trim().replace(/\/$/, '') + (href.startsWith('/') ? href : '/' + href);
-        return fetch(url, { method: 'PUT', headers: hdrs, body: JSON.stringify(buildPifOutput(pif), null, 2) })
-          .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); });
+      ...Object.entries(modifiedPifs).map(async ([href, pif]) => {
+        const url = urlByHref[href] || (IS_PROXY ? href : creds.url.trim().replace(/\/$/, '') + (href.startsWith('/') ? href : '/' + href));
+        let outEntries = pif.entries || [];
+        const snapshot = snapshotMap[href];
+        if (snapshot) {
+          try {
+            const freshResp = await fetch(url, { headers: { Authorization: auth }, cache: 'no-store' });
+            if (freshResp.ok) {
+              const freshData = await freshResp.json();
+              const freshEntries = Array.isArray(freshData.entries) ? freshData.entries : [];
+              outEntries = mergeWithFreshCloud(freshEntries, outEntries, snapshot);
+            }
+          } catch {}
+        }
+        const merged = { ...pif, entries: outEntries };
+        const r = await fetch(url, { method: 'PUT', headers: hdrs, body: JSON.stringify(buildPifOutput(merged), null, 2) });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
       }),
       ...Object.entries(newPifs).map(([filename, pif]) =>
         fetch(`${base}/${filename}`, { method: 'PUT', headers: hdrs, body: JSON.stringify(buildPifOutput(pif), null, 2) })
@@ -772,12 +802,11 @@ async function runMonthCleanupDirectory() {
     for (const [key, pif] of Object.entries(pifMap)) {
       const orig    = pif.entries || [];
       const cleaned = removeShortPairs(orig, MIN_PAIR_DURATION_MS);
-      if (cleaned.length !== orig.length) {
-        totalRemoved += orig.length - cleaned.length;
-        const cleanedIds = new Set(cleaned.map(e => String(e.id)));
-        const removed    = orig.filter(e => !cleanedIds.has(String(e.id)));
-        const starts = removed.filter(e => e.aktion === 'start');
-        const stops  = removed.filter(e => e.aktion === 'stop');
+      const tombstoned = newlyTombstoned(orig, cleaned);
+      if (tombstoned.length > 0) {
+        totalRemoved += tombstoned.length;
+        const starts = tombstoned.filter(e => e.aktion === 'start');
+        const stops  = tombstoned.filter(e => e.aktion === 'stop');
         for (const s of starts) {
           const t = stops.find(e => e.nutzer === s.nutzer && e.typ === s.typ);
           if (!t) continue;
@@ -802,7 +831,7 @@ async function runMonthCleanupDirectory() {
     if (totalRemoved > 0) {
       const list = removedPairLines.map(l => `• ${l}`).join('\n');
       if (!confirm(
-        `${totalRemoved} Kurzstempel-Paar${totalRemoved !== 1 ? 'e' : ''} (unter 15 Minuten) werden unwiderruflich gelöscht:\n\n${list}\n\nFortfahren?`
+        `${totalRemoved} Kurzstempel-Paar${totalRemoved !== 1 ? 'e' : ''} (unter 15 Minuten) werden als gelöscht markiert (Tombstone, im PIF erhalten):\n\n${list}\n\nFortfahren?`
       )) return;
     }
 
@@ -1062,9 +1091,10 @@ function getLinkedIssues(issue, allIssues, typesConfig) {
 }
 
 // ─── Validation State ─────────────────────────────────────────────────────────
-let validationIssues  = [];
+let validationIssues   = [];
 let validationPifCache = {};
-let _validationSaving = false;
+let validationPifSnapshot = {};  // Kopie der Cloud-Einträge beim Load — für 3-way merge in savePifHrefs
+let _validationSaving  = false;
 
 // ─── Fix-Mutationsfunktionen ──────────────────────────────────────────────────
 function applyOpenStartFix(issue, stopIso, linkedToFix) {
@@ -1133,14 +1163,31 @@ function applyDeleteFix(issue) {
 async function savePifHrefs(hrefs) {
   const creds = getCloudCreds();
   if (!creds) throw new Error('Keine Cloud-Zugangsdaten');
-  await Promise.all([...new Set(hrefs)].map(href => {
-    const pif = validationPifCache[href];
-    const out = { ...pif, exported: new Date().toISOString(), count: pif.entries.length };
-    return fetch(href, {
+  const auth = cloudAuth(creds);
+  await Promise.all([...new Set(hrefs)].map(async href => {
+    const pif      = validationPifCache[href];
+    const snapshot = validationPifSnapshot[href] || pif.entries.map(e => ({ ...e }));
+    let outEntries = pif.entries;
+    // 3-way merge: erst frischen Cloud-Stand holen, dann lokale Diffs gegen Snapshot
+    // applizieren. Tablet-Pushes, die seit fetchAndValidate passiert sind, überleben.
+    try {
+      const freshResp = await fetch(href, { headers: { Authorization: auth }, cache: 'no-store' });
+      if (freshResp.ok) {
+        const freshData = await freshResp.json();
+        const freshEntries = Array.isArray(freshData.entries) ? freshData.entries : [];
+        outEntries = mergeWithFreshCloud(freshEntries, pif.entries, snapshot);
+      }
+    } catch {}
+    const out = { ...pif, entries: outEntries, exported: new Date().toISOString(), count: outEntries.length };
+    const r = await fetch(href, {
       method: 'PUT',
-      headers: { Authorization: cloudAuth(creds), 'Content-Type': 'application/json' },
+      headers: { Authorization: auth, 'Content-Type': 'application/json' },
       body: JSON.stringify(out, null, 2),
-    }).then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); });
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    // Snapshot + Cache auf gemergten Stand aktualisieren
+    validationPifCache[href].entries = outEntries;
+    validationPifSnapshot[href] = outEntries.map(e => ({ ...e }));
   }));
 }
 
@@ -1213,6 +1260,7 @@ async function fetchAndValidate() {
     }
 
     validationPifCache = {};
+    validationPifSnapshot = {};
     const results = await Promise.allSettled(hrefs.map(async href => {
       const fileUrl = IS_PROXY
         ? href
@@ -1223,7 +1271,9 @@ async function fetchAndValidate() {
       // Auto-Einträge mitnehmen: Auto-Stops sind echte Zeitpunkte und schließen
       // legitimer Weise Sessions ab (Zeitfenster-Ende, mutex). Filterte man sie weg,
       // entstünden False-Positive open-start- und double-start-Issues.
-      validationPifCache[fileUrl] = { ...data, entries: normalizeLogEntries(data.entries || []) };
+      const normalized = normalizeLogEntries(data.entries || []);
+      validationPifCache[fileUrl]    = { ...data, entries: normalized };
+      validationPifSnapshot[fileUrl] = normalized.map(e => ({ ...e }));
       return fileUrl;
     }));
 
@@ -1517,7 +1567,11 @@ async function _saveEntriesToCloudPif(userId, month, entries, creds) {
   if (r.ok) {
     pif = await r.json();
     if (!Array.isArray(pif.entries)) pif.entries = [];
-    pif.entries.push(...entries);
+    // ID-Dedup: Einträge die bereits in Cloud sind (z.B. nach Retry) nicht doppelt
+    // einfügen. Schützt vor Duplikaten bei Double-Click oder Netzwerk-Retry.
+    const existingIds = new Set(pif.entries.map(e => String(e.id)));
+    const toAdd = entries.filter(e => !existingIds.has(String(e.id)));
+    pif.entries.push(...toAdd);
   } else if (r.status === 404) {
     pif = { version: 1, userId, month, entries };
   } else {
