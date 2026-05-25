@@ -4,6 +4,52 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.3.5] – 2026-05-25
+
+### Hinzugefügt
+
+- **Tombstones (soft-delete) für Stempel-Einträge**: Statt Einträge im Editor
+  oder Admin-Edit-Modal physisch zu entfernen, werden sie mit
+  `deleted: true` und `deletedAt: ISO` markiert. Im PIF bleibt die Markierung
+  erhalten → Tablet pushed gelöschte Einträge nicht wieder hoch (löst die
+  „immer-wieder-hochgepusht"-Schleife).
+- **Cloud→Lokal-Tombstone-Sync**: `mergeUserEntries` (Tablet) überträgt
+  Cloud-Tombstones auf gleichnamige lokale Einträge. Wenn der Editor auf
+  Gerät A einen Eintrag löscht, übernimmt das Tablet beim nächsten
+  `fetchUserPif` die Löschmarkierung.
+
+### Geändert
+
+- **Editor** (`editor-app.js`): `deleteEntry`, `applyDoubleStartFix`,
+  `applyDeleteFix`, `removeShortPairs`, `removeOrphanStops` setzen
+  Tombstones statt zu filtern. `visibleLog`, `renderPersonFilter`,
+  `populateTypSelect`, Validation, Anwesenheits-Check und
+  Pair-Detection-Funktionen überspringen Tombstones.
+- **Tablet** (`lifeguardclock.js`): `findLogKeyForOpenStart`,
+  `calcDuration`, `calcDurationMs`, `getTypeStartMs`, `rebuildStateFromLog`,
+  `computeHours`, `computeHoursFromPIFs`, `renderAdmin`, CSV-Export, das
+  Admin-Edit-Modal sowie die Auto-Stop-Suppression in `pushUserPif`
+  ignorieren Tombstones. Das Admin-Edit-Modal setzt Tombstones beim
+  Speichern, statt Einträge physisch zu löschen.
+- **Admin-Import** (`admin-app.js`): Auto-Stop-Suppression beim PIF-Import
+  überspringt Tombstones (analog `pushUserPif`).
+
+### Bekannte Einschränkung
+
+- Bei zukünftiger PIF-Bereinigung müssen Tombstones älter als X Monate
+  separat aufgeräumt werden, sonst wächst der PIF langsam an. Reine
+  Audit-Funktion bleibt erhalten.
+
+### Service Worker
+
+- `CACHE_NAME` auf `lgc-shell-v41` erhöht.
+
+### Version
+
+- `APP_VERSION = '1.3.5'`
+
+---
+
 ## [1.3.4] – 2026-05-25
 
 ### Hinzugefügt

@@ -1,66 +1,104 @@
-# Release Notes – LifeguardClock v1.3.4
+# Release Notes – LifeguardClock v1.3.5
 
-## Editor und Dashboard als eigenständige PWAs installierbar
+## Tombstones — Editor-Löschungen bleiben jetzt sticky
 
 ---
 
 ## Überblick
 
-Erweiterung auf v1.3.3. Bisher war nur die LifeguardClock-Haupt-App als
-Progressive Web App auf dem Smartphone installierbar. Mit v1.3.4 können
-jetzt auch der Editor und das Dashboard als eigenständige, fullscreen
-laufende Apps zum Homescreen hinzugefügt werden — mit eigenen Icons und
-eigenem App-Eintrag.
+Folge-Release zu v1.3.3 (3-way merge in `saveToCloud`). Damit ist die
+zweite Hälfte der „Auto-Stops verschwinden wieder"-Problematik gelöst:
+
+Bisher löschte der Editor Einträge physisch aus dem PIF. Das Tablet hatte
+sie weiterhin lokal und pushte sie beim nächsten Stempel wieder hoch —
+Endlosschleife. v1.3.5 markiert gelöschte Einträge stattdessen mit
+`deleted: true` (Tombstone). Die Markierung bleibt im PIF, das Tablet
+übernimmt sie beim nächsten Pull, und die Re-Push-Schleife ist beendet.
 
 ---
 
-## Was neu ist
+## Datenformat (rückwärtskompatibel)
 
-| Datei | Inhalt |
-|---|---|
-| `manifest-editor.json` | Eigenes Web-Manifest für `editor.html` (display: fullscreen, eigenes Icon) |
-| `manifest-dashboard.json` | Eigenes Web-Manifest für `dashboard.html` |
-| `Logo-Editor.png` | 1024×1024 Editor-Icon |
-| `Logo-Dashboard.png` | 1024×1024 Dashboard-Icon |
-| `editor.html` | bindet `manifest-editor.json` ein + setzt favicon |
-| `dashboard.html` | bindet `manifest-dashboard.json` ein + setzt favicon |
-| `editor-app.js` | registriert Service Worker beim Laden |
-| `dashboard-app.js` | registriert Service Worker beim Laden |
+```json
+{
+  "id": 1779543772022.4177,
+  "nutzer": "Melanie Stahr",
+  "typ": "sanitaetsdienst",
+  "aktion": "stop",
+  "zeitstempel": "2026-05-23T13:42:44.598Z",
+  "auto": true,
+  "dauer_ms": 21600000,
+  "deleted": true,
+  "deletedAt": "2026-05-25T11:23:45.000Z"
+}
+```
 
-**Service Worker:** `CACHE_NAME → lgc-shell-v40`, APP_SHELL um die zwei
-neuen Manifests + zwei neuen Icons erweitert.
-**`APP_VERSION → 1.3.4`**.
+Alte PIFs ohne `deleted`-Feld bleiben unverändert nutzbar — `!entry.deleted`
+ist für `undefined` gleich `true`, alle Einträge gelten als live.
 
 ---
 
-## Installation auf dem Smartphone
+## Was geändert wurde
 
-1. Smartphone-Browser (Chrome / Edge / Safari) öffnen.
-2. Editor- oder Dashboard-URL aufrufen (z.B. `https://…/editor.html`).
-3. Menü → „Zum Startbildschirm hinzufügen" (Android) bzw. Teilen-Icon →
-   „Zum Home-Bildschirm" (iOS).
-4. App-Icon erscheint auf dem Homescreen. Tap → öffnet fullscreen,
-   unabhängig von Browser und anderen Tabs.
+**Editor (`editor-app.js`)**:
+- `deleteEntry`, `applyDoubleStartFix`, `applyDeleteFix` setzen `deleted: true`
+  statt zu filtern.
+- `removeShortPairs` und `removeOrphanStops` (Cleanup-Aktionen) erzeugen
+  Tombstones statt physischer Löschungen.
+- Display-, Validation- und Pair-Detection-Pfade (`visibleLog`,
+  `renderPersonFilter`, `populateTypSelect`, `buildValidationIssues`,
+  `analyzeAnwesenheitCoverage`, `findPairedStart`, `findNextPairedStop`,
+  `_anwesenheitNeeded`, `addSingle`, `saveEdit`) überspringen Tombstones.
 
-LifeguardClock, Editor und Dashboard sind danach drei separate Apps auf
-dem Homescreen, jede mit eigenem Icon und eigenem Fenster.
+**Tablet (`lifeguardclock.js`)**:
+- Aktivitäts-/Dauer-Berechnungen (`findLogKeyForOpenStart`, `calcDuration`,
+  `calcDurationMs`, `getTypeStartMs`, `rebuildStateFromLog`) ignorieren
+  Tombstones — gelöschte Starts gelten als nicht aktiv.
+- Hour-Aggregation (`computeHours`, `computeHoursFromPIFs`) zählt
+  Tombstones nicht mehr.
+- `renderAdmin` und CSV-Export blenden Tombstones aus.
+- Admin-Edit-Modal setzt Tombstones beim Speichern statt zu entfernen.
+- `pushUserPif` Auto-Stop-Suppression respektiert Tombstones: ein
+  gelöschter manueller Stop blockiert keinen Auto-Stop mehr.
+- **`mergeUserEntries` überträgt Cloud-Tombstones auf lokale Einträge**:
+  Wenn der Editor woanders einen Eintrag tombstoned hat, übernimmt das
+  Tablet das beim nächsten Pull.
+
+**Admin-Import (`admin-app.js`)**:
+- Auto-Stop-Suppression beim PIF-Import respektiert Tombstones (analog
+  Tablet).
+
+**Service Worker:** `CACHE_NAME → lgc-shell-v41`.
+**`APP_VERSION → 1.3.5`**.
+
+---
+
+## Vorgesehenes Verhalten
+
+- Editor-Lösch-Button → Eintrag wird tombstoned, verschwindet aus der
+  Tabelle, bleibt im PIF mit `deleted: true`.
+- Tablet pushed nicht mehr re — ID ist in Cloud schon vorhanden.
+- Tablet pulled → lokaler Eintrag wird auch tombstoned (UI-Konsistenz).
+- Stundenzähler ignorieren Tombstones → Stunden bleiben korrekt.
+- Auto-Stop kann auch dann gepusht werden, wenn der Editor einen früheren
+  manuellen Stop gelöscht hat.
 
 ---
 
 ## Datenmigration
 
-**Keine.** Reine Erweiterung. Bestehende LifeguardClock-PWA-Installationen
-bleiben unverändert. Beim nächsten Reload räumt der Service Worker den
-alten Cache (`v39`) auf und lädt die neuen Manifests und Icons.
+**Keine.** Datenformat ist additiv. Bestehende PIFs ohne `deleted`-Felder
+verhalten sich unverändert.
 
 ---
 
-## Restrisiken
+## Bekannte Einschränkung
 
-- Wenn ein Nutzer den Editor erstmals direkt aufruft (statt über die
-  LifeguardClock-App), wird der Service Worker erst beim ersten Besuch
-  registriert. Die PWA-Installation funktioniert daher erst beim zweiten
-  Aufruf (Browser-Cache benötigt eine Aktivierung).
-- Auf iOS Safari ist das Installations-Verhalten weniger automatisch als
-  in Chrome — der „Zum Home-Bildschirm"-Button muss manuell aus dem
-  Teilen-Menü gewählt werden.
+- PIFs wachsen mit der Zeit um Tombstones an. Bei einer Person mit vielen
+  Korrekturen können das pro Monat einige KB zusätzlich sein. Eine
+  separate „älter als X Monate physisch aufräumen"-Funktion ist nicht
+  Teil dieses Release und kann später als Wartungsskript ergänzt werden.
+- Die anderen Save-Pfade (`savePifHrefs` in der Validierung,
+  `_saveEntriesToCloudPif`, `runMonthCleanupCloud`) haben weiterhin kein
+  3-way-Merge — Tombstones überleben dort aber, weil sie als normale
+  Entry-Felder mitgeschrieben werden.
