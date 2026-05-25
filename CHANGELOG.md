@@ -4,6 +4,33 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.3.4] – 2026-05-25
+
+### Hinzugefügt
+
+- **Editor und Dashboard als eigenständige PWAs installierbar**:
+  Beide Seiten haben jetzt eigene Web-Manifests (`manifest-editor.json`,
+  `manifest-dashboard.json`) mit eigenen Icons (`Logo-Editor.png`,
+  `Logo-Dashboard.png`, je 1024×1024) und registrieren den Service Worker
+  selbst. Auf dem Smartphone können sie damit über „Zum Startbildschirm
+  hinzufügen" als separate Fullscreen-Apps installiert werden — getrennt
+  von der LifeguardClock-Haupt-PWA.
+
+### Service Worker
+
+- `CACHE_NAME` auf `lgc-shell-v40` erhöht. APP_SHELL um die zwei neuen
+  Manifests + zwei neuen Icons erweitert.
+
+### Build
+
+- `make-release.ps1` packt die neuen Manifests und Icons mit ins ZIP.
+
+### Version
+
+- `APP_VERSION = '1.3.4'`
+
+---
+
 ## [1.3.3] – 2026-05-24
 
 ### Behoben

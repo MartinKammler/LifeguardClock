@@ -2,7 +2,7 @@
 # Aufruf: .\make-release.ps1 [-Version "0.4"]
 
 param(
-    [string]$Version = "1.3.3"
+    [string]$Version = "1.3.4"
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,8 +24,12 @@ $include = @(
     "jsqr.min.js",
     "qrcode.min.js",
     "manifest.json",
+    "manifest-editor.json",
+    "manifest-dashboard.json",
     "Logo.png",
     "Logo-icon.png",
+    "Logo-Editor.png",
+    "Logo-Dashboard.png",
     "config.example.js",
     "admin_config.example.js",
     "admin-server.py",

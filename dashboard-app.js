@@ -884,3 +884,14 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
     // ─── Tab-Wechsel ─────────────────────────────────────────────────────────
     document.querySelectorAll('.tab-btn').forEach(btn =>
       btn.addEventListener('click', () => showTab(btn.dataset.tab)));
+
+// ── Service Worker registrieren (PWA-Installierbarkeit) ───────────────────────
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('./sw.js').catch(err => {
+    console.warn('SW-Registrierung fehlgeschlagen:', err);
+  });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    showToast('App-Update installiert – wird neu geladen…');
+    setTimeout(() => location.reload(), 2000);
+  });
+}

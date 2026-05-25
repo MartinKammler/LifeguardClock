@@ -1,0 +1,18 @@
+{
+  "name": "LifeguardClock Editor",
+  "short_name": "Editor",
+  "description": "PIF-Editor für LifeguardClock — Stempel bearbeiten und validieren",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#09090d",
+  "theme_color": "#09090d",
+  "start_url": "./editor.html",
+  "icons": [
+    {
+      "src": "Logo-Editor.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
