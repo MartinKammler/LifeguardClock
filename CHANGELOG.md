@@ -4,6 +4,47 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.3.7] – 2026-05-25
+
+### Hinzugefügt
+
+- **PIF-Sync-Status (eigener Topf)**: `pushUserPif` und `fetchUserPif`
+  schreiben Erfolge/Fehler jetzt nach `lgc_pif_last_ok` und
+  `lgc_pif_errors` (separat von `syncToCloud` für Device-Backup-Logs).
+  Damit ist sichtbar, ob die operativ wichtigen PIF-Dateien — die der
+  Editor und alle Stunden-Reports verwenden — sauber synchronisiert
+  sind. War der Hauptgrund, warum bei Melanie der Daten-Verlust
+  unbemerkt blieb: `syncToCloud` leuchtete grün, `pushUserPif` schluckte
+  Fehler still.
+- Cloud-Status-Anzeige zeigt jetzt zwei Zeitstempel (Device-Sync +
+  PIF-Sync) und zwei Fehler-Banner (Device-Fehler + PIF-Fehler). Bei
+  PIF-Fehlern wird die Statusleiste rot, auch wenn der Device-Sync OK
+  ist.
+- **Auto-Backup vor destruktiven Wipes**: `btn-clr` (aktuelles
+  Monats-Log leeren), `btn-clearstamps` (alle Stempeldaten löschen)
+  und `btn-reset` (Gerät zurücksetzen) erzeugen vor der Löschung
+  automatisch einen JSON-Download mit allen `lgc_log_*`, `lgc_backup_*`,
+  `lgc_state` und `lgc_users`. So gehen pending Tablet-Pushes (z.B.
+  Auto-Stops die noch nicht in der Cloud sind) nicht verloren.
+
+### Geändert
+
+- **Editor „Alles löschen"**: wenn ein PIF geladen ist, werden alle
+  Einträge tombstoned statt physisch gelöscht — sonst würde das Tablet
+  beim nächsten Sync alles wieder hochpushen.
+- Admin-PW-Hint zeigt PIF-Fehler bevorzugt vor Device-Fehlern (PIF ist
+  operativ wichtiger).
+
+### Service Worker
+
+- `CACHE_NAME` auf `lgc-shell-v43` erhöht.
+
+### Version
+
+- `APP_VERSION = '1.3.7'`
+
+---
+
 ## [1.3.6] – 2026-05-25
 
 ### Behoben

@@ -1,88 +1,101 @@
-# Release Notes – LifeguardClock v1.3.6
+# Release Notes – LifeguardClock v1.3.7
 
-## Restliche Save-Pfade gehärtet: 3-way merge + Cleanup-Fix
+## PIF-Sync-Status + Auto-Backup vor Wipes
 
 ---
 
 ## Überblick
 
-Folge zu v1.3.5 (Tombstones). Behebt einen Folge-Bug in der Cleanup-
-Statistik und zieht 3-way merge auch durch die anderen Save-Pfade —
-`savePifHrefs` (Validierung) und `runMonthCleanupCloud` (Monatsbereinigung).
+Adressiert zwei Lücken, die im Melanie-Fall unsichtbaren Daten-Verlust
+ermöglicht haben:
+
+1. **PIF-Sync-Status war versteckt** im allgemeinen Cloud-Status, der
+   sich auf Device-Backups bezog. PIFs (die operativ wichtigen Dateien
+   pro Nutzer/Monat) konnten still scheitern, ohne dass die Status-Ampel
+   rot wurde.
+2. **Wipes** (Editor „Alles löschen", Admin „Alle Stempeldaten löschen",
+   Admin „Gerät zurücksetzen") konnten pending Tablet-Pushes
+   unwiderruflich löschen — z.B. einen AUTO-Stop, der noch nicht in der
+   Cloud-PIF angekommen war.
 
 ---
 
 ## Was geändert wurde
 
-**`editor-app.js – savePifHrefs()`**
+**PIF-Sync-Status — eigener Topf**
+- Neu: `lgc_pif_last_ok`, `lgc_pif_errors` (analog `lgc_cloud_*`)
+- `pushUserPif` setzt bei Erfolg `markPifOk()`, bei Fehler `addPifErr()`
+- `fetchUserPif` instrumentiert: 404 ist OK (PIF noch nicht erstellt),
+  alle anderen Fehler landen in `lgc_pif_errors`
+- `updateCloudStatus` zeigt jetzt zwei Zeitstempel (Device-Sync + PIF-Sync)
+  und zwei separate Fehler-Banner. PIF-Fehler färben die Statusleiste
+  rot — Device-OK reicht nicht mehr, um „alles grün" zu signalisieren
+- `clear-pif-errors`-Action für den Reset-Button im PIF-Fehler-Banner
 
-Bisher blinder PUT pro PIF. Jetzt:
-1. Beim `fetchAndValidate` wird zusätzlich ein `validationPifSnapshot`
-   gespeichert (Kopie der Cloud-Einträge beim Load).
-2. Beim Save: pro href ein `GET fresh` → `mergeWithFreshCloud(fresh,
-   cache, snapshot)` → PUT.
-3. Tablet-Pushes, die seit „☁ Alle prüfen" passiert sind, bleiben im PIF
-   erhalten — Editor-Korrekturen werden trotzdem angewendet.
+**Auto-Backup vor Wipes**
+- Neue Helper-Funktion `downloadFullLocalBackup(label)`: sammelt alle
+  `lgc_log_*`, `lgc_backup_*`, `lgc_state`, `lgc_users` aus localStorage
+  und stößt einen JSON-Download an (Dateiname:
+  `lgc_backup_<DEVICE_ID>_<timestamp>.json`)
+- Wird automatisch vor `btn-clr`, `btn-clearstamps` und `btn-reset`
+  ausgelöst. Confirm-Texte erwähnen das Backup ausdrücklich
+- So gehen pending AUTO-Stops oder live-Stempel, die noch nicht in der
+  Cloud-PIF sind, nicht unwiederbringlich verloren
 
-**`editor-app.js – runMonthCleanupCloud()`**
+**Editor „Alles löschen" — Tombstones bei PIFs**
+- Wenn eine PIF-Datei geladen ist, werden beim „Alles löschen" alle
+  Einträge tombstoned statt physisch entfernt. Sonst würde das Tablet
+  beim nächsten Sync alle gelöschten Einträge wieder hochpushen
+  (Re-Push-Schleife, siehe v1.3.5).
+- Für lokal geladene Dateien (Drag&Drop, „Neue Datei") bleibt das alte
+  Verhalten (physisch leeren)
 
-Bisher blinde Bulk-PUTs nach Analyse. Jetzt:
-1. Beim Bulk-Load wird `snapshotMap[href]` mit der frischen Cloud-Version
-   befüllt.
-2. Vor jedem PUT eines modifizierten PIFs wird ein frisches `GET` gemacht
-   und mit `mergeWithFreshCloud` auf den modifizierten Stand gemerged.
-3. Das Bulk-Cleanup-Window kann je nach Datenmenge mehrere Sekunden
-   dauern — alle Tablet-Pushes in der Zwischenzeit überleben.
+**Admin-PW-Hint**
+- Zeigt PIF-Fehler **bevor** Device-Fehler — PIF-Fehler sind kritischer,
+  weil sie operative Nutzerdaten betreffen
 
-**`editor-app.js – Cleanup-Statistik-Fix**
+**Service Worker:** `CACHE_NAME → lgc-shell-v43`.
+**`APP_VERSION → 1.3.7`**.
 
-v1.3.5 hat `removeShortPairs` und `removeOrphanStops` auf Tombstones
-umgestellt — die Array-Länge bleibt dadurch gleich (`orig.length ===
-cleaned.length`). Die Cleanup-Funktionen prüften aber genau diese
-Längengleichheit und meldeten daher fälschlich „Alle Einträge sind im
-richtigen Monats-File ✓", obwohl Kurzpaare gefunden wurden.
+---
 
-Neue Helper-Funktion `newlyTombstoned(orig, cleaned)` vergleicht die
-`deleted`-Flags vor/nach Cleanup und gibt die frisch markierten Einträge
-zurück. Confirm-Text angepasst auf „als gelöscht markiert (Tombstone, im
-PIF erhalten)".
+## Wie das aussieht
 
-**`editor-app.js – _saveEntriesToCloudPif()`**
+Status-Banner zeigt jetzt z.B.:
 
-Bisher: Einträge wurden ungeprüft an die Cloud-PIF angehängt. Bei Retry
-oder Double-Click konnten Duplikate entstehen.
+```
+🟢 OK
+   Letzter Device-Sync: 25.5.2026, 22:18:50  Letzter PIF-Sync: 25.5.2026, 22:19:02
+```
 
-Jetzt: ID-Dedup vor dem Append — Einträge mit IDs, die schon in der Cloud
-stehen, werden übersprungen.
+Wenn ein PIF-Push schiefgeht:
 
-**Service Worker:** `CACHE_NAME → lgc-shell-v42`.
-**`APP_VERSION → 1.3.6`**.
+```
+🔴 Fehler aufgetreten
+   Letzter Device-Sync: 25.5.2026, 22:18:50  Letzter PIF-Sync: 25.5.2026, 18:30:12
+
+   ⚠ 2 PIF-Sync-Fehler (Nutzerdaten!)        [PIF-Fehler löschen]
+     22:30  PIF stefanie_kammler/2026-05: HTTP 423
+     18:31  PIF melanie_stahr/2026-05: HTTP 500
+```
 
 ---
 
 ## Datenmigration
 
-**Keine.** Reine Save-Pfad-Härtung. Bestehende PIFs bleiben unverändert.
-
----
-
-## Was die v1.3.x-Serie jetzt komplett abdeckt
-
-| Save-Pfad | Verhalten ab v1.3.6 |
-|---|---|
-| `saveToCloud` (Editor-Tabelle) | 3-way merge (seit v1.3.3) |
-| `savePifHrefs` (Validierung) | 3-way merge (neu in v1.3.6) |
-| `runMonthCleanupCloud` (Bulk-Cleanup) | 3-way merge pro PIF (neu in v1.3.6) |
-| `_saveEntriesToCloudPif` (Mehrpersonen-Modal) | Read-Modify-Write + ID-Dedup (neu in v1.3.6) |
-| Editor-Löschungen | Tombstones (seit v1.3.5) |
-| Tablet → Cloud Tombstone-Sync | Cloud-Tombstones übernommen (seit v1.3.5) |
-| Auto-Stop-Suppression | ignoriert Tombstones (seit v1.3.5) |
+**Keine.** Neue localStorage-Keys werden lazy beim ersten Push erstellt.
+Reset-Funktionen erhalten `lgc_pif_last_ok` (analog `lgc_cloud_last_ok`).
 
 ---
 
 ## Restrisiken
 
-- Zwischen `GET fresh` und `PUT` bleibt ein Mini-Race-Window (ohne
-  ETag-Concurrency). Passiert dort ein weiterer Tablet-Push, wird er
-  überschrieben. ETag würde das letzte Prozent decken — bleibt für v1.4.
-- PIFs wachsen mit Tombstones langsam an (siehe v1.3.5).
+- Auto-Backup-Dateien sammeln sich im Downloads-Ordner an — admins
+  müssen selbst aufräumen
+- Fehler-Logs sind auf je 20 Einträge begrenzt (FIFO) — bei Burst-Failures
+  können ältere Fehler aus der UI fallen, aber das letzte
+  `lgc_pif_last_ok` bleibt korrekt
+- `_saveEntriesToCloudPif`, `savePifHrefs` und `runMonthCleanupCloud`
+  haben jetzt 3-way merge (v1.3.6), aber ihre Fehler werden noch in den
+  *Device*-Fehlertopf (`addCloudErr`) geschrieben statt PIF — kann mit
+  v1.3.8 nachgezogen werden, falls relevant

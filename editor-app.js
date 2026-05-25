@@ -2104,7 +2104,18 @@ document.getElementById('clear-cancel').addEventListener('click', () =>
   document.getElementById('modal-clear').close());
 document.getElementById('clear-confirm').addEventListener('click', () => {
   document.getElementById('modal-clear').close();
-  commit(() => { logData.log = []; });
+  // Bei PIF-Dateien: Tombstones statt physisches Leeren — sonst pushed das Tablet
+  // alle gelöschten Einträge beim nächsten Sync wieder hoch.
+  if (cloudIsPIF) {
+    const now = new Date().toISOString();
+    commit(() => {
+      logData.log = logData.log.map(e =>
+        e.deleted ? e : { ...e, deleted: true, deletedAt: now }
+      );
+    });
+  } else {
+    commit(() => { logData.log = []; });
+  }
 });
 
 // Add modal
