@@ -5,14 +5,18 @@
    - Alles andere → Network-First mit Cache-Fallback
 */
 
-const CACHE_NAME = 'lgc-shell-v39';
+const CACHE_NAME = 'lgc-shell-v40';
 const APP_SHELL = [
   './LifeguardClock.html',
   './admin.html',
   './dashboard.html',
   './editor.html',
   './manifest.json',
+  './manifest-editor.json',
+  './manifest-dashboard.json',
   './Logo.png',
+  './Logo-Editor.png',
+  './Logo-Dashboard.png',
   './jsqr.min.js',
   './lifeguardclock.js',
   './admin-app.js',

@@ -2098,3 +2098,14 @@ document.addEventListener('drop', e => {
   if (file?.name.endsWith('.json')) loadFile(file);
   else if (file) showToast('Bitte eine .json Datei ablegen.');
 });
+
+// ── Service Worker registrieren (PWA-Installierbarkeit) ───────────────────────
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('./sw.js').catch(err => {
+    console.warn('SW-Registrierung fehlgeschlagen:', err);
+  });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    showToast('App-Update installiert – wird neu geladen…');
+    setTimeout(() => location.reload(), 2000);
+  });
+}

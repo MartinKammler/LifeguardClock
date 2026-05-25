@@ -1,0 +1,18 @@
+{
+  "name": "LifeguardClock Dashboard",
+  "short_name": "Dashboard",
+  "description": "Live-Übersicht aller aktiven Stempel für LifeguardClock",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#09090d",
+  "theme_color": "#09090d",
+  "start_url": "./dashboard.html",
+  "icons": [
+    {
+      "src": "Logo-Dashboard.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
