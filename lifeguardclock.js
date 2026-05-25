@@ -156,7 +156,7 @@ function getDeviceId() {
   return id;
 }
 const DEVICE_ID   = getDeviceId();
-const APP_VERSION = '1.3.4';
+const APP_VERSION = '1.3.5';
 
 /* ── Proxy-Erkennung (admin-server.py auf localhost) ─────────
    Wenn die App über den lokalen Python-Proxy läuft, werden alle
@@ -340,7 +340,7 @@ function findLogKeyForOpenStart(userName, logType) {
   for (const [key, log] of [[logKey(), getLog()], [prevLogKey(), getPrevLog()]]) {
     for (let i = log.length - 1; i >= 0; i--) {
       const e = log[i];
-      if (e.nutzer !== userName || e.typ !== logType) continue;
+      if (e.deleted || e.nutzer !== userName || e.typ !== logType) continue;
       return e.aktion === 'start' ? key : null;
     }
   }
@@ -680,6 +680,7 @@ function calcDuration(userName, logType) {
   const log = getLog();
   for (let i = log.length - 1; i >= 0; i--) {
     const e = log[i];
+    if (e.deleted) continue;
     if (e.nutzer === userName && e.typ === logType && e.aktion === 'start')
       return fmtDuration(Date.now() - new Date(e.zeitstempel).getTime());
   }
@@ -692,7 +693,7 @@ function calcDurationMs(userName, logType, atTs) {
   for (const log of [getLog(), getPrevLog()]) {
     for (let i = log.length - 1; i >= 0; i--) {
       const e = log[i];
-      if (e.nutzer !== userName || e.typ !== logType) continue;
+      if (e.deleted || e.nutzer !== userName || e.typ !== logType) continue;
       if (e.aktion === 'stop')  return 0;  // stop vor start → keine offene Sitzung
       if (e.aktion === 'start') return Math.max(0, atTime - new Date(e.zeitstempel).getTime());
     }
@@ -705,6 +706,7 @@ function getTypeStartMs(userName, logType) {
   for (const log of [getLog(), getPrevLog()]) {
     for (let i = log.length - 1; i >= 0; i--) {
       const e = log[i];
+      if (e.deleted) continue;
       if (e.nutzer === userName && e.typ === logType) {
         return e.aktion === 'start' ? new Date(e.zeitstempel).getTime() : null;
       }
@@ -1585,12 +1587,26 @@ function mergeUserEntries(cloudEntries) {
   if (importedLog.normalizedCount) {
     console.warn(`Cloud-PIF normalisiert: ${importedLog.normalizedCount} Einträge ohne id.`);
   }
-  const existingIds = new Set(localLog.entries.map(e => String(e.id)));
+
+  // Cloud-Tombstones auf lokale Einträge übertragen (Editor hat irgendwo gelöscht).
+  // Andere Felder werden NICHT überschrieben — nur die Löschmarkierung gewinnt.
+  const cloudById = new Map(importedLog.entries.map(e => [String(e.id), e]));
+  let tombstonesApplied = 0;
+  const mergedLocal = localLog.entries.map(le => {
+    const ce = cloudById.get(String(le.id));
+    if (ce && ce.deleted && !le.deleted) {
+      tombstonesApplied++;
+      return { ...le, deleted: true, deletedAt: ce.deletedAt || new Date().toISOString() };
+    }
+    return le;
+  });
+
+  const existingIds = new Set(mergedLocal.map(e => String(e.id)));
   const newEntries = importedLog.entries.filter(e => !existingIds.has(String(e.id)));
   const base = newEntries.length
-    ? [...localLog.entries, ...newEntries].sort(compareLogEntries)
-    : localLog.entries;
-  const changed = localLog.normalizedCount > 0 || newEntries.length > 0;
+    ? [...mergedLocal, ...newEntries].sort(compareLogEntries)
+    : mergedLocal;
+  const changed = localLog.normalizedCount > 0 || newEntries.length > 0 || tombstonesApplied > 0;
   if (!changed) return false;
   saveLog(base);
   return true;
@@ -1606,7 +1622,7 @@ function rebuildStateFromLog(userId) {
   if (!state.cooldown) state.cooldown = {};
 
   const allEntries = [...getPrevLog(), ...getLog()]
-    .filter(e => e.nutzer === user.name)
+    .filter(e => !e.deleted && e.nutzer === user.name)
     .sort(compareLogEntries);
 
   TYPES.forEach(type => {
@@ -1650,19 +1666,20 @@ async function pushUserPif(userId, month = todayISO().slice(0, 7)) {
     if (!e.auto && !cloudIds.has(String(e.id))) merged.push(e);
   }
 
-  // Auto-Stops nur einfügen wenn kein echter Stop für dieselbe Session existiert
-  for (const autoStop of localEntries.filter(e => e.auto && e.aktion === 'stop')) {
+  // Auto-Stops nur einfügen wenn kein echter Stop für dieselbe Session existiert.
+  // Tombstones (e.deleted) zählen bei pairedStart/hasRealStop NICHT — ein
+  // gelöschter Stop darf einen Auto-Stop nicht blockieren.
+  for (const autoStop of localEntries.filter(e => e.auto && e.aktion === 'stop' && !e.deleted)) {
     if (cloudIds.has(String(autoStop.id))) continue;
     const stopTs = new Date(autoStop.zeitstempel).getTime();
     const pairedStart = merged
-      .filter(e => e.nutzer === autoStop.nutzer && e.typ === autoStop.typ &&
+      .filter(e => !e.deleted && e.nutzer === autoStop.nutzer && e.typ === autoStop.typ &&
                    e.aktion === 'start' && new Date(e.zeitstempel).getTime() < stopTs)
       .sort((a, b) => new Date(b.zeitstempel) - new Date(a.zeitstempel))[0];
     if (!pairedStart) continue;
     const startTs = new Date(pairedStart.zeitstempel).getTime();
-    // Jeder vorhandene Stop (echt oder bereits gepushter Auto-Stop) blockiert diesen
     const hasRealStop = merged.some(e =>
-      e.nutzer === autoStop.nutzer && e.typ === autoStop.typ && e.aktion === 'stop' &&
+      !e.deleted && e.nutzer === autoStop.nutzer && e.typ === autoStop.typ && e.aktion === 'stop' &&
       new Date(e.zeitstempel).getTime() > startTs && new Date(e.zeitstempel).getTime() <= stopTs
     );
     if (!hasRealStop) merged.push(autoStop);
@@ -2293,6 +2310,7 @@ function computeHours() {
   const open   = {}; // key "userName||logType" → startMs
 
   [...log]
+    .filter(e => !e.deleted)
     .sort((a, b) => new Date(a.zeitstempel) - new Date(b.zeitstempel))
     .forEach(e => {
       const k = `${e.nutzer}||${e.typ}`;
@@ -2328,6 +2346,7 @@ function computeHoursFromPIFs(entries) {
   const result = {};
   const open   = {};
   [...entries]
+    .filter(e => !e.deleted)
     .sort((a, b) => new Date(a.zeitstempel) - new Date(b.zeitstempel))
     .forEach(e => {
       const k = e.typ;
@@ -2443,7 +2462,7 @@ function openEditModal(userName) {
   editingUser = userName;
   const log = getLog();
   editEntries = log
-    .filter(e => e.nutzer === userName)
+    .filter(e => !e.deleted && e.nutzer === userName)
     .sort((a, b) => new Date(a.zeitstempel) - new Date(b.zeitstempel))
     .map(e => ({ ...e, _deleted: false }));
   document.getElementById('modal-title').textContent = `Einträge: ${userName}`;
@@ -2498,9 +2517,13 @@ function saveModalChanges() {
   const log     = getLog();
   const editIds = new Set(editEntries.map(e => e.id));
   const others  = log.filter(e => !editIds.has(e.id));
-  const kept    = editEntries
-    .filter(e => !e._deleted)
-    .map(({ _deleted, ...e }) => e);
+  // Soft-delete via Tombstone: gelöschte Einträge bleiben mit deleted:true im Log.
+  // So pushed das Tablet sie beim nächsten Sync nicht wieder hoch und der Editor
+  // verliert die Löschmarkierung nicht beim Reload.
+  const now = new Date().toISOString();
+  const kept = editEntries.map(({ _deleted, ...e }) =>
+    _deleted ? { ...e, deleted: true, deletedAt: now } : e
+  );
   saveLog([...others, ...kept].sort((a, b) => new Date(a.zeitstempel) - new Date(b.zeitstempel)));
   closeModal();
   renderAdmin();
@@ -3178,7 +3201,8 @@ function renderZeitfenster() {
 }
 
 function renderAdmin() {
-  const log = getLog();
+  // Tombstones in der Admin-Statistik nicht mitzählen (sie sind "gelöscht")
+  const log = getLog().filter(e => !e.deleted);
 
   // Stats
   const statsEl = document.getElementById('admin-stats');
@@ -3249,7 +3273,8 @@ function renderAdmin() {
 document.getElementById('btn-admin-logout').addEventListener('click', () => logout(true));
 
 document.getElementById('btn-export').addEventListener('click', () => {
-  const log = getLog();
+  // CSV-Export: Tombstones weglassen
+  const log = getLog().filter(e => !e.deleted);
   if (!log.length) { showToast('Keine Daten vorhanden'); return; }
 
   const header = 'ID;Zeitstempel;Datum;Uhrzeit;Nutzer;Typ;Aktion;Dauer\r\n';

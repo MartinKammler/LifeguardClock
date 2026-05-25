@@ -95,7 +95,7 @@ function buildTypeMaps() {
 
   // 2. Typen im geladenen Log, die nicht in CONFIG stehen (Alt-Daten)
   if (logData?.log) {
-    [...new Set(logData.log.map(e => e.typ))].filter(Boolean).forEach(lt => {
+    [...new Set(logData.log.filter(e => !e.deleted).map(e => e.typ))].filter(Boolean).forEach(lt => {
       if (seen.has(lt)) return;
       const c = _hashColor(lt);
       result.push({ logType: lt, label: lt, main: c.main, dim: c.dim });
@@ -576,7 +576,7 @@ function analyzeAnwesenheitCoverage(effectivePifMap) {
   let totalAdded  = 0;
 
   for (const [key, pif] of Object.entries(effectivePifMap)) {
-    const entries = pif.entries || [];
+    const entries = (pif.entries || []).filter(e => !e.deleted);  // Tombstones überspringen
     const userIds = [...new Set(entries.map(e => e.nutzer).filter(Boolean))];
 
     for (const userId of userIds) {
@@ -935,6 +935,7 @@ function removeShortPairs(entries, maxMs) {
   const idsToRemove = new Set();
   const groups = {};
   for (const e of entries) {
+    if (e.deleted) continue;  // Tombstones bei der Analyse ignorieren
     const k = `${e.nutzer}|||${e.typ}`;
     (groups[k] = groups[k] || []).push(e);
   }
@@ -955,13 +956,18 @@ function removeShortPairs(entries, maxMs) {
     }
   }
   if (!idsToRemove.size) return entries;
-  return entries.filter(e => !idsToRemove.has(String(e.id)));
+  // Soft-delete statt physisch entfernen (Tombstones)
+  const now = new Date().toISOString();
+  return entries.map(e =>
+    idsToRemove.has(String(e.id)) ? { ...e, deleted: true, deletedAt: now } : e
+  );
 }
 
 function removeOrphanStops(entries) {
   const idsToRemove = new Set();
   const groups = {};
   for (const e of entries) {
+    if (e.deleted) continue;  // Tombstones bei der Analyse ignorieren
     const k = `${e.nutzer}|||${e.typ}`;
     (groups[k] = groups[k] || []).push(e);
   }
@@ -978,7 +984,11 @@ function removeOrphanStops(entries) {
     }
   }
   if (!idsToRemove.size) return entries;
-  return entries.filter(e => !idsToRemove.has(String(e.id)));
+  // Soft-delete statt physisch entfernen
+  const now = new Date().toISOString();
+  return entries.map(e =>
+    idsToRemove.has(String(e.id)) ? { ...e, deleted: true, deletedAt: now } : e
+  );
 }
 
 // ─── buildValidationIssues ───────────────────────────────────────────────────
@@ -1086,9 +1096,10 @@ function applyOrphanStopFix(issue, startIso) {
 function applyDoubleStartFix(issue, deleteId) {
   const toDelete = issue.entries.find(e => String(e.id) === String(deleteId));
   if (!toDelete || !validationPifCache[toDelete.pifHref]) return;
+  const now = new Date().toISOString();
   validationPifCache[toDelete.pifHref].entries =
-    validationPifCache[toDelete.pifHref].entries.filter(
-      e => String(e.id) !== String(deleteId)
+    validationPifCache[toDelete.pifHref].entries.map(e =>
+      String(e.id) === String(deleteId) ? { ...e, deleted: true, deletedAt: now } : e
     );
 }
 
@@ -1108,10 +1119,12 @@ function applyShortPairFix(issue, newStartIso, newStopIso) {
 }
 
 function applyDeleteFix(issue) {
+  const now = new Date().toISOString();
+  const toDeleteIds = new Set(issue.entries.map(e => String(e.id)));
   for (const e of issue.entries) {
     validationPifCache[e.pifHref].entries =
-      validationPifCache[e.pifHref].entries.filter(
-        c => String(c.id) !== String(e.id)
+      validationPifCache[e.pifHref].entries.map(c =>
+        toDeleteIds.has(String(c.id)) ? { ...c, deleted: true, deletedAt: now } : c
       );
   }
 }
@@ -1219,7 +1232,10 @@ async function fetchAndValidate() {
 
     const enrichedEntries = [];
     for (const [href, pif] of Object.entries(validationPifCache)) {
-      for (const e of pif.entries) enrichedEntries.push({ ...e, pifHref: href });
+      for (const e of pif.entries) {
+        if (e.deleted) continue;  // Tombstones überspringen — keine False-Positive-Issues
+        enrichedEntries.push({ ...e, pifHref: href });
+      }
     }
 
     let typesConfig = [];
@@ -1380,7 +1396,7 @@ async function performSave(hrefs, issuesToResolve) {
 function findPairedStart(stopEntry) {
   const stopTs = new Date(stopEntry.zeitstempel).getTime();
   return logData.log
-    .filter(e => !sameEntryId(e.id, stopEntry.id) && e.nutzer === stopEntry.nutzer &&
+    .filter(e => !e.deleted && !sameEntryId(e.id, stopEntry.id) && e.nutzer === stopEntry.nutzer &&
                  e.typ === stopEntry.typ && e.aktion === 'start' &&
                  new Date(e.zeitstempel).getTime() <= stopTs)
     .sort((a,b) => new Date(b.zeitstempel) - new Date(a.zeitstempel))[0];
@@ -1388,7 +1404,7 @@ function findPairedStart(stopEntry) {
 function findNextPairedStop(startEntry) {
   const startTs = new Date(startEntry.zeitstempel).getTime();
   return logData.log
-    .filter(e => !sameEntryId(e.id, startEntry.id) && e.nutzer === startEntry.nutzer &&
+    .filter(e => !e.deleted && !sameEntryId(e.id, startEntry.id) && e.nutzer === startEntry.nutzer &&
                  e.typ === startEntry.typ && e.aktion === 'stop' &&
                  new Date(e.zeitstempel).getTime() >= startTs)
     .sort((a,b) => new Date(a.zeitstempel) - new Date(b.zeitstempel))[0];
@@ -1418,7 +1434,7 @@ function _anwesenheitNeeded(nutzer, typ, vonIso, bisIso) {
   if (!fullConfig.find(t => t.logType === typ)?.autoStartKeys?.includes('anwesenheit')) return false;
   const vonMs = new Date(vonIso).getTime();
   const bisMs = new Date(bisIso).getTime();
-  const anwLog = (logData.log || []).filter(e => e.nutzer === nutzer && e.typ === 'anwesenheit');
+  const anwLog = (logData.log || []).filter(e => !e.deleted && e.nutzer === nutzer && e.typ === 'anwesenheit');
   const starts = anwLog.filter(e => e.aktion === 'start').sort((a, b) => new Date(a.zeitstempel) - new Date(b.zeitstempel));
   const stops  = anwLog.filter(e => e.aktion === 'stop') .sort((a, b) => new Date(a.zeitstempel) - new Date(b.zeitstempel));
   for (const s of starts) {
@@ -1534,7 +1550,7 @@ function addSingle(nutzer, typ, aktion, zeitstempel) {
     if (aktion === 'stop') {
       const ts = new Date(zeitstempel).getTime();
       const pairedStart = logData.log
-        .filter(e => e.nutzer === nutzer && e.typ === typ && e.aktion === 'start' &&
+        .filter(e => !e.deleted && e.nutzer === nutzer && e.typ === typ && e.aktion === 'start' &&
                      new Date(e.zeitstempel).getTime() <= ts)
         .sort((a, b) => new Date(b.zeitstempel) - new Date(a.zeitstempel))[0];
       if (pairedStart) entry.dauer_ms = ts - new Date(pairedStart.zeitstempel).getTime();
@@ -1557,7 +1573,7 @@ function saveEdit(id) {
   if (aktion === 'stop') {
     const paired = findPairedStart(draft);
     const laterStart = logData.log
-      .filter(e => !sameEntryId(e.id, draft.id) && e.nutzer === draft.nutzer &&
+      .filter(e => !e.deleted && !sameEntryId(e.id, draft.id) && e.nutzer === draft.nutzer &&
                    e.typ === draft.typ && e.aktion === 'start' &&
                    new Date(e.zeitstempel).getTime() > new Date(draft.zeitstempel).getTime())
       .sort((a, b) => new Date(a.zeitstempel) - new Date(b.zeitstempel))[0];
@@ -1568,7 +1584,7 @@ function saveEdit(id) {
   } else {
     const nextStop = findNextPairedStop(draft);
     const earlierStop = logData.log
-      .filter(e => !sameEntryId(e.id, draft.id) && e.nutzer === draft.nutzer &&
+      .filter(e => !e.deleted && !sameEntryId(e.id, draft.id) && e.nutzer === draft.nutzer &&
                    e.typ === draft.typ && e.aktion === 'stop' &&
                    new Date(e.zeitstempel).getTime() < new Date(draft.zeitstempel).getTime())
       .sort((a, b) => new Date(b.zeitstempel) - new Date(a.zeitstempel))[0];
@@ -1602,8 +1618,17 @@ function saveEdit(id) {
   });
 }
 
+// Soft-delete: markiert den Eintrag als gelöscht (Tombstone), entfernt ihn nicht
+// physisch. So überlebt die Markierung den Sync-Roundtrip mit dem Tablet — das
+// Tablet pushed den lokalen Eintrag nicht wieder hoch, weil seine ID weiterhin
+// im PIF (mit deleted-Flag) vorhanden ist.
 function deleteEntry(id) {
-  commit(() => { logData.log = logData.log.filter(e => !sameEntryId(e.id, id)); });
+  const now = new Date().toISOString();
+  commit(() => {
+    logData.log = logData.log.map(e =>
+      sameEntryId(e.id, id) ? { ...e, deleted: true, deletedAt: now } : e
+    );
+  });
 }
 
 // ─── Export ───────────────────────────────────────────────────────────────────
@@ -1651,7 +1676,7 @@ function renderAll() {
 }
 
 function renderPersonFilter() {
-  const persons = [...new Set(logData.log.map(e => e.nutzer))].filter(Boolean).sort();
+  const persons = [...new Set(logData.log.filter(e => !e.deleted).map(e => e.nutzer))].filter(Boolean).sort();
   document.getElementById('person-filter').innerHTML =
     `<button class="filter-btn${filterPerson === null ? ' active' : ''}" data-p="">Alle</button>` +
     persons.map(p =>
@@ -1661,7 +1686,8 @@ function renderPersonFilter() {
 }
 
 function visibleLog() {
-  return filterPerson ? logData.log.filter(e => e.nutzer === filterPerson) : logData.log;
+  const live = logData.log.filter(e => !e.deleted);
+  return filterPerson ? live.filter(e => e.nutzer === filterPerson) : live;
 }
 
 function renderTable(issues) {

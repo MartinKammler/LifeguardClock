@@ -1627,14 +1627,15 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
         for (const [eKey, autoStop] of (grp.autoEntries || new Map())) {
           if (existingKeys.has(eKey)) continue;
           const stopTs = new Date(autoStop.zeitstempel).getTime();
+          // Tombstones (deleted) zählen bei pairedStart/hasStop nicht — siehe lifeguardclock.js
           const pairedStart = existingEntries
-            .filter(e => e.nutzer === autoStop.nutzer && e.typ === autoStop.typ &&
+            .filter(e => !e.deleted && e.nutzer === autoStop.nutzer && e.typ === autoStop.typ &&
                          e.aktion === 'start' && new Date(e.zeitstempel).getTime() < stopTs)
             .sort((a, b) => new Date(b.zeitstempel) - new Date(a.zeitstempel))[0];
           if (!pairedStart) continue;
           const startTs = new Date(pairedStart.zeitstempel).getTime();
           const hasStop = existingEntries.some(e =>
-            e.nutzer === autoStop.nutzer && e.typ === autoStop.typ && e.aktion === 'stop' &&
+            !e.deleted && e.nutzer === autoStop.nutzer && e.typ === autoStop.typ && e.aktion === 'stop' &&
             new Date(e.zeitstempel).getTime() > startTs && new Date(e.zeitstempel).getTime() <= stopTs
           );
           if (!hasStop) { existingEntries.push(autoStop); newCount++; }
