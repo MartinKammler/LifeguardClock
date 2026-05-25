@@ -8,6 +8,9 @@ function escHtml(s) {
 }
 
 // ─── Import-Validierung ───────────────────────────────────────────────────────
+// WICHTIG: optionale Felder (auto, deleted, deletedAt, extend, ...) müssen
+// durchgereicht werden. Wenn z.B. deleted hier gestripped würde, käme jeder
+// Tombstone-Eintrag beim nächsten Editor-Reload wieder "lebendig" zurück.
 function normalizeLogEntries(raw) {
   if (!Array.isArray(raw)) return [];
   return raw.filter(e =>
@@ -20,9 +23,7 @@ function normalizeLogEntries(raw) {
     const fallbackId = (typeof crypto !== 'undefined' && crypto.randomUUID)
       ? crypto.randomUUID()
       : String(genId());
-    const n = { id: e.id ?? fallbackId, nutzer: e.nutzer, typ: e.typ, aktion: e.aktion, zeitstempel: e.zeitstempel };
-    if (typeof e.dauer_ms === 'number') n.dauer_ms = e.dauer_ms;
-    return n;
+    return { ...e, id: e.id ?? fallbackId };
   });
 }
 
