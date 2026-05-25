@@ -4,6 +4,29 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.3.10] – 2026-05-26
+
+### Behoben
+
+- **Editor-Tabellen-Validation** (`validatePairs` in `editor-app.js`)
+  übersprang Tombstones nicht beim Pair-Walk. Bei Personen mit
+  gelöschten Einträgen zwischen Live-Stempeln wurden die Live-Pairs
+  fälschlich mit ⚠ markiert („Kein passendes Gegenstück"), weil die
+  Walk-Logik durch die Tombstones „durchlief" und Start/Stop nicht
+  mehr richtig paaren konnte. Fix: `if (e.deleted) continue;` beim
+  Gruppieren — eine Zeile. Die ⚠-Markierungen auf legitimen Paaren
+  sind weg.
+
+### Service Worker
+
+- `CACHE_NAME` auf `lgc-shell-v46` erhöht.
+
+### Version
+
+- `APP_VERSION = '1.3.10'`
+
+---
+
 ## [1.3.9] – 2026-05-26
 
 ### Hinzugefügt
