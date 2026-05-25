@@ -4,6 +4,33 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.3.8] – 2026-05-25
+
+### Behoben (kritisch)
+
+- **Tombstones überlebten den Editor-Reload nicht** (`editor-app.js`):
+  `normalizeLogEntries` baute beim Load ein neues Eintragsobjekt zusammen
+  und kopierte nur explizit gelistete Felder (`id`, `nutzer`, `typ`,
+  `aktion`, `zeitstempel`, `dauer_ms`). Optionale Felder wie `deleted`,
+  `deletedAt` und `auto` wurden dabei verworfen. Konsequenz: Editor-
+  Löschungen waren nach Save zwar im PIF korrekt mit `deleted: true`,
+  aber beim nächsten Reload kam der Eintrag wieder „lebend" ins
+  `logData.log`. Tombstones wirkten als hätten sie nie existiert.
+- Fix: `{ ...e, id: e.id ?? fallbackId }` — alle Felder durchreichen.
+  Betrifft die drei Load-Pfade `loadFromCloud`, `loadFile` und
+  `fetchAndValidate` (Validierungs-Panel hat damit auch keine
+  False-Positives mehr durch übersehene Tombstones).
+
+### Service Worker
+
+- `CACHE_NAME` auf `lgc-shell-v44` erhöht.
+
+### Version
+
+- `APP_VERSION = '1.3.8'`
+
+---
+
 ## [1.3.7] – 2026-05-25
 
 ### Hinzugefügt
