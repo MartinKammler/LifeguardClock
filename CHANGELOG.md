@@ -4,6 +4,34 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.3.9] – 2026-05-26
+
+### Hinzugefügt
+
+- **Versions-Anzeige im Header** von Editor, Dashboard und Admin —
+  klein und dezent direkt hinter dem Titel (z.B. „LifeguardClock
+  Editor v1.3.9").
+- **`version.js`** als einzige Quelle für `APP_VERSION` — wird von
+  allen vier Apps (LifeguardClock, Editor, Dashboard, Admin) geladen.
+  Beim Release nur noch eine Stelle bumpen statt vier.
+
+### Geändert
+
+- `lifeguardclock.js`: `APP_VERSION`-Deklaration entfernt (kommt jetzt
+  aus `version.js`).
+- `sw.js`: `version.js` in APP_SHELL aufgenommen.
+- `make-release.ps1`: `version.js` ins Release-ZIP.
+
+### Service Worker
+
+- `CACHE_NAME` auf `lgc-shell-v45` erhöht.
+
+### Version
+
+- `APP_VERSION = '1.3.9'`
+
+---
+
 ## [1.3.8] – 2026-05-25
 
 ### Behoben (kritisch)

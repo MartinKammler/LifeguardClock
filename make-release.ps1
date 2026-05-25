@@ -2,7 +2,7 @@
 # Aufruf: .\make-release.ps1 [-Version "0.4"]
 
 param(
-    [string]$Version = "1.3.8"
+    [string]$Version = "1.3.9"
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,6 +17,7 @@ $include = @(
     "editor.html",
     # einmalpins.html enthält echte Namen/PINs → wird nicht ins Release gepackt
     "sw.js",
+    "version.js",
     "lifeguardclock.js",
     "admin-app.js",
     "dashboard-app.js",

@@ -2201,3 +2201,9 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     setTimeout(() => location.reload(), 2000);
   });
 }
+
+// Version im Header anzeigen (Quelle: version.js)
+try {
+  const _ve = document.getElementById('hdr-version');
+  if (_ve && typeof APP_VERSION === 'string') _ve.textContent = 'v' + APP_VERSION;
+} catch {}

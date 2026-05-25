@@ -1,75 +1,61 @@
-# Release Notes – LifeguardClock v1.3.8
+# Release Notes – LifeguardClock v1.3.9
 
-## Kritischer Hotfix: Tombstones überlebten den Editor-Reload nicht
+## Versions-Anzeige im Header + zentrale `version.js`
 
 ---
 
-## Was schiefging
+## Was neu ist
 
-Nach v1.3.5 (Tombstones) und v1.3.7 (PIF-Status) waren die Tombstone-
-Markierungen zwar im PIF korrekt gespeichert — beim nächsten Editor-Load
-verschwanden sie aber wieder, weil die Normalisierung beim Import die
-`deleted`-Flag verworfen hat. Ergebnis: Editor-Löschungen kamen beim
-Reload „lebend" zurück, als wäre nie etwas gelöscht worden.
+**Versions-Anzeige im Header**
 
-`normalizeLogEntries` (editor-app.js) hat bisher pro Eintrag ein neues
-Objekt mit nur den fest definierten Feldern (`id`, `nutzer`, `typ`,
-`aktion`, `zeitstempel`, `dauer_ms`) gebaut. Optionale Flags wie
-`deleted`, `deletedAt`, `auto` und `extend` fielen dabei einfach raus.
+Editor, Dashboard und Admin zeigen jetzt klein und dezent hinter dem
+Titel die App-Version an:
+
+```
+LifeguardClock Editor v1.3.9
+LifeguardClock Dashboard v1.3.9
+LifeguardClock – Benutzerverwaltung v1.3.9
+```
+
+Macht es einfacher, beim Support nachzufragen oder zu prüfen ob ein
+Reload notwendig ist.
+
+**`version.js` als zentrale Versionsquelle**
+
+`APP_VERSION` lebt jetzt in `version.js` und wird von allen vier Apps
+geladen — vorher war es nur in `lifeguardclock.js` und für Editor /
+Dashboard / Admin gar nicht verfügbar.
+
+Bei zukünftigen Releases bumpst du nur noch die `APP_VERSION` in
+`version.js` und `CACHE_NAME` in `sw.js`. Die alte Stelle in
+`lifeguardclock.js` entfällt.
 
 ---
 
 ## Was geändert wurde
 
-**Eine Zeile:**
-
-```diff
-- const n = { id: e.id ?? fallbackId, nutzer: e.nutzer, typ: e.typ, aktion: e.aktion, zeitstempel: e.zeitstempel };
-- if (typeof e.dauer_ms === 'number') n.dauer_ms = e.dauer_ms;
-- return n;
-+ return { ...e, id: e.id ?? fallbackId };
-```
-
-→ Alle Felder werden jetzt durchgereicht, nur die ID wird notfalls
-neu generiert.
-
-Betrifft die drei Load-Pfade `loadFromCloud`, `loadFile` und
-`fetchAndValidate`. Dadurch:
-- Tombstones überleben Reload → Löschungen bleiben permanent
-- Auto-Stops überleben → kein zukünftiger Display-Bug durch verlorene
-  `auto`-Flag
-- Validierungs-Panel sieht jetzt korrekte Tombstone-Markierungen → keine
-  False-Positives mehr durch übersehene Löschungen
-
-**Service Worker:** `CACHE_NAME → lgc-shell-v44`.
-**`APP_VERSION → 1.3.8`**.
-
----
-
-## Test-Reihenfolge
-
-1. Editor laden (PWA oder Browser) — nach SW-Update läuft v1.3.8
-2. Eintrag löschen → Save → PIF hat `deleted: true`
-3. Editor neu laden / Seite refreshen
-4. Eintrag bleibt weg ✓
-
-Wenn du noch Reste aus den letzten Tagen siehst, die fälschlich „wieder
-da" sind: sie sind seit der ersten Tombstone-Setzung im PIF korrekt
-markiert — der Editor zeigt sie ab v1.3.8 endlich wieder ausgeblendet.
+- Neue Datei: `version.js` (single line: `const APP_VERSION = '1.3.9';`)
+- `LifeguardClock.html`, `editor.html`, `dashboard.html`, `admin.html`:
+  laden `version.js` vor `config.js`
+- `editor.html`, `dashboard.html`, `admin.html`: neuer `<span id="hdr-version">`
+  hinter dem Titel
+- `editor-app.js`, `dashboard-app.js`, `admin-app.js`: setzen
+  `hdr-version` mit `'v' + APP_VERSION`
+- `lifeguardclock.js`: `APP_VERSION`-Deklaration entfernt (nimmt jetzt
+  die globale aus `version.js`)
+- `sw.js`: APP_SHELL um `./version.js` erweitert, `CACHE_NAME →
+  lgc-shell-v45`
+- `make-release.ps1`: `version.js` ins ZIP
 
 ---
 
 ## Datenmigration
 
-**Keine.** Bestehende PIFs mit Tombstones funktionieren ab v1.3.8 wie
-geplant. Falls in den letzten Sitzungen Einträge versehentlich
-„wiederbelebt" wurden (weil der Reload den Flag stripte und ein
-nachträglicher Save überschrieben hat), müssen sie manuell noch einmal
-gelöscht werden — diesmal sticky.
+**Keine.** Reine Code-/UI-Änderung.
 
 ---
 
-## Restrisiken
+## Release-Workflow-Änderung
 
-- Keine — der Fix ist eine Erweiterung der Feld-Passthrough-Liste, kein
-  Verhaltens-Wechsel an der Speicherlogik.
+Ab v1.3.9: beim Release **`version.js` bumpen** statt
+`lifeguardclock.js`. Sonst alles wie gehabt.

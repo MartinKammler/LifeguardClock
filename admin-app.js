@@ -1714,3 +1714,9 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
   });
 
 })();
+
+// Version im Header anzeigen (Quelle: version.js)
+try {
+  const _va = document.getElementById('hdr-version');
+  if (_va && typeof APP_VERSION === 'string') _va.textContent = 'v' + APP_VERSION;
+} catch {}
