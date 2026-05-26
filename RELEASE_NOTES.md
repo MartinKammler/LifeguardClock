@@ -1,77 +1,112 @@
-# Release Notes – LifeguardClock v1.3.11
+# Release Notes – LifeguardClock v1.3.12
 
-## Kritisch: Dashboard ignoriert jetzt Tombstones
-
----
-
-## Was war kaputt
-
-Beim Import von PIF-Dateien (File-Load, Ordner-Load, Cloud-Load) hat
-`dashboard-app.js` Tombstones (`deleted: true`) wie normale Einträge
-behandelt:
-
-- Stundensummen pro Person/Typ enthielten gelöschte Pairs
-- Pair-Walk berechnete Dauern aus tombstoneten Start/Stop-Zeitstempeln
-
-Editor zeigte korrekte Werte, Dashboard meldete zu hohe — gefährlich
-weil das Dashboard für die Stunden-Auswertung der Hauptzugang ist.
+## Nutzer-Tombstones mit Metadaten, Dashboard-Härtung, automatisches Cache-Versioning
 
 ---
 
-## Fix
+## Was neu ist
 
-Single-Choke-Point in `takeUniqueImportedEntries` — das wird von allen
-drei Import-Pfaden (`processFiles` für File/Ordner sowie Cloud-Load)
-aufgerufen:
+### 1) Nutzer-Tombstones mit Metadaten
 
-```diff
-  for (const entry of entries) {
-+   if (entry.deleted) continue;  // Tombstones nicht ins Dashboard übernehmen
-    const key = String(entry.id);
-    if (seenEntryIds.has(key)) continue;
-    seenEntryIds.add(key);
-    uniqueEntries.push(entry);
-  }
+Beim Löschen eines Nutzers im Admin wird ein Eintrag in `removedUsers`
+geschrieben:
+
+```json
+{
+  "id": "u…",
+  "name": "Max Mustermann",
+  "deletedAt": "2026-05-26T…",
+  "deletedBy": "admin"
+}
 ```
 
-Zusätzlich defensive Filterung in `buildDB` Pair-Walk:
+Parallel bleibt die Legacy-`removedIds`-Liste erhalten (rückwärtskompatibel).
+Damit ist nachvollziehbar, wer wann gelöscht wurde — Diagnose von
+versehentlichen Löschungen wird möglich.
 
-```diff
-  for (const e of log) {
-+   if (e.deleted) continue;  // defensiv falls neue Load-Pfade kommen
-    if (!e.nutzer || !e.typ) continue;
-    ...
-  }
-```
+Tablet (`syncUsersFromCloud`) liest bevorzugt `removedUsers`, fällt auf
+`removedIds` zurück.
 
-Beide Stellen sind nötig: der eine schützt die Daten-Pipeline, der
-andere die Auswertungs-Pipeline. Defense in depth.
+### 2) Admin-Export enthält Tombstones
 
-**Service Worker:** `CACHE_NAME → lgc-shell-v47`.
-**`APP_VERSION → 1.3.11`**.
+Der „Export"-Button im Admin schreibt jetzt `removedIds` und
+`removedUsers` mit ins JSON. Vorher hätte das Wiederherstellen eines
+Exports gelöschte Nutzer „wiederbelebt".
+
+### 3) Dashboard-Warnung bei Gerätedateien
+
+Beim manuellen Ordner-Import meldet das Dashboard via Toast, wenn
+Gerätedateien (`lgc_<device>_<date>.json`) statt PIFs geladen wurden.
+Diese sind reine Backups — offizielle Auswertung läuft über PIFs.
+Cloud-Load ist bereits PIF-only, daher unverändert.
+
+### 4) SW `CACHE_NAME` aus `APP_VERSION` abgeleitet
+
+`sw.js` macht jetzt `importScripts('./version.js')` und baut
+`CACHE_NAME = 'lgc-shell-v' + APP_VERSION`. Damit kann es keine
+Drift mehr zwischen App-Version und Cache-Name geben — bei Release
+nur noch `version.js` bumpen. Browser detektieren auch
+importScripts-Änderungen für SW-Update (Chrome 67+/Firefox 56+).
+
+### 5) `_saveEntriesToCloudPif` 3-way merge
+
+Konsistent zu `saveToCloud` und `savePifHrefs`: statt GET+append+PUT
+jetzt `mergeWithFreshCloud` mit leerem Snapshot. Tablet-Pushes
+zwischen GET und PUT überleben.
+
+---
+
+## Geändert (Release-Workflow)
+
+Ab v1.3.12 sind beim Release nur noch 3 Dateien zu bumpen:
+
+| Datei | Was |
+|---|---|
+| `version.js` | `APP_VERSION` |
+| `make-release.ps1` | Default-Version-Param |
+| `README.md` | Beispiel-Command |
+
+NICHT mehr nötig:
+- `sw.js` (CACHE_NAME wird abgeleitet)
+- `tests/test_sw.html` (lädt `version.js` und leitet ab)
+
+Skill `lifeguardclock-release` entsprechend ausgedünnt.
+
+---
+
+## Tests
+
+`tests/test_sw.html` lädt jetzt `../version.js`, leitet `CACHE_NAME`
+analog zur SW-Logik ab. Zwei neue Tests:
+- „CACHE_NAME wird aus APP_VERSION abgeleitet"
+- „APP_SHELL enthält version.js"
 
 ---
 
 ## Datenmigration
 
-**Keine.** Reine Read-Path-Korrektur. PIFs bleiben unverändert.
+**Keine.** Alle Änderungen sind rückwärtskompatibel:
+- `removedUsers` ist additiv — alte Clients lesen `removedIds`
+- Cache-Name-Änderung führt zu sauberem SW-Update (alter Cache wird
+  durch `caches.delete` in `activate`-Handler entsorgt)
 
 ---
 
-## Vorhergehende Tombstone-Filter-Lücken — jetzt komplett
+## Service Worker
 
-| Release | Lücke | Status |
-|---|---|---|
-| v1.3.8 | `normalizeLogEntries` (Editor-Load) stripte deleted-Flag | gefixt |
-| v1.3.10 | `validatePairs` (Editor-Tabelle) hatte keinen Filter | gefixt |
-| v1.3.11 | `dashboard-app.js` Import + Pair-Walk hatten keinen Filter | gefixt |
-
-Damit sollten Tombstones jetzt überall im System konsistent
-behandelt werden.
+- `CACHE_NAME` jetzt `lgc-shell-v1.3.12` (auto-derived).
+- `APP_SHELL` enthält `version.js` — wichtig, damit der SW die
+  Versionsquelle offline cacht.
 
 ---
 
 ## Restrisiken
 
-- Keine — eine Filter-Erweiterung, kein Verhaltens-Wechsel an Daten
-  oder Speicher.
+- Wenn `version.js` im SW-Kontext per `importScripts` nicht ladbar ist
+  (z.B. wegen Pfad-Fehler), fällt CACHE_NAME auf `lgc-shell-v0` zurück.
+  Sollte nicht passieren, da `version.js` Teil des APP_SHELL ist; aber
+  als Defense-in-depth markiert.
+- Tombstone-Metadaten `deletedBy: 'admin'` ist generisch — falls
+  später echte Admin-Identifikation gewünscht ist (z.B. „welcher
+  Admin hat gelöscht"), muss das Admin-Login auch eine Identität
+  führen.

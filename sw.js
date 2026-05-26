@@ -5,7 +5,18 @@
    - Alles andere → Network-First mit Cache-Fallback
 */
 
-const CACHE_NAME = 'lgc-shell-v47';
+// CACHE_NAME wird aus APP_VERSION abgeleitet — Single Source: version.js.
+// importScripts ist im SW-Kontext synchron und triggert den SW-Update-Mechanismus
+// wenn sich version.js ändert (Browser hashen seit ~2018 auch importScripts'd files).
+// Fallback hard-coded auf 'lgc-shell-v0', falls importScripts fehlschlägt.
+let _APP_VERSION_FOR_CACHE = '0';
+try {
+  importScripts('./version.js');
+  _APP_VERSION_FOR_CACHE = (typeof APP_VERSION === 'string') ? APP_VERSION : '0';
+} catch (e) {
+  // version.js nicht ladbar — Cache bekommt einen statischen Namen, manuelle Bumps weiterhin möglich
+}
+const CACHE_NAME = 'lgc-shell-v' + _APP_VERSION_FOR_CACHE;
 const APP_SHELL = [
   './LifeguardClock.html',
   './admin.html',

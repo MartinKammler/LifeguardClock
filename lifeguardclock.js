@@ -2138,7 +2138,14 @@ async function syncUsersFromCloud(silent = false) {
       console.warn(`[lgc] syncUsersFromCloud: ${data.users.length - validUsers.length} ungültige Einträge verworfen`);
     }
     data.users = validUsers;
-    const cloudRemovedIds = Array.isArray(data.removedIds) ? data.removedIds : [];
+    // Tombstones: bevorzugt removedUsers (mit Metadaten), Fallback removedIds (Legacy).
+    // mergeCloudUsers braucht nur die ID-Liste — wir extrahieren sie aus dem richtigen Feld.
+    let cloudRemovedIds = [];
+    if (Array.isArray(data.removedUsers) && data.removedUsers.length) {
+      cloudRemovedIds = data.removedUsers.map(r => r?.id).filter(Boolean);
+    } else if (Array.isArray(data.removedIds)) {
+      cloudRemovedIds = data.removedIds;
+    }
     const merged = mergeCloudUsers(data.users, cloudRemovedIds);
     localStorage.setItem('lgc_users', JSON.stringify(merged));
     USERS.length = 0;

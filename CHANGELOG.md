@@ -4,6 +4,63 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.3.12] – 2026-05-26
+
+### Hinzugefügt
+
+- **Nutzer-Tombstones mit Metadaten** (`admin-app.js`, `lifeguardclock.js`):
+  Beim Löschen eines Nutzers im Admin wird ein Eintrag in `removedUsers`
+  geschrieben mit `{id, name, deletedAt, deletedBy}` zusätzlich zur
+  Legacy-`removedIds`-Liste. Damit ist nachvollziehbar, wer wann gelöscht
+  wurde. Rückwärtskompatibel — alte Clients lesen weiterhin `removedIds`,
+  beim nächsten Save wird das neue Format mitgeschrieben.
+- **Admin-Export enthält jetzt Tombstones** (`admin-app.js`): `removedIds`
+  und `removedUsers` werden mit-exportiert. Sonst kämen gelöschte Nutzer
+  beim Wiederherstellen eines Exports zurück.
+- **Dashboard-Warnung bei Gerätedateien** (`dashboard-app.js`): Beim
+  manuellen Ordner-Import zeigt das Dashboard einen Warntoast, wenn
+  Gerätedateien (`lgc_<device>_<date>.json`) statt PIFs (`lgc_pif_*.json`)
+  geladen wurden. Gerätedateien sind nur Backup; offizielle Auswertung
+  läuft über PIFs.
+
+### Geändert
+
+- **SW `CACHE_NAME` aus `APP_VERSION` abgeleitet** (`sw.js`):
+  `importScripts('./version.js')` lädt `APP_VERSION` in den SW-Kontext,
+  dann wird `CACHE_NAME = 'lgc-shell-v' + APP_VERSION` gebaut. Damit
+  ist die Cache-Version automatisch synchron zur App-Version — Release
+  muss nur noch `version.js` bumpen.
+- **`_saveEntriesToCloudPif` 3-way merge** (`editor-app.js`): Statt
+  GET+append+PUT jetzt `mergeWithFreshCloud` mit leerem Snapshot.
+  Konsistent zu `saveToCloud` und `savePifHrefs`. Tablet-Pushes
+  zwischen GET und PUT überleben.
+- **Tablet liest `removedUsers` bevorzugt** (`lifeguardclock.js`
+  `syncUsersFromCloud`): wenn vorhanden, werden IDs daraus extrahiert;
+  sonst Legacy-`removedIds`.
+
+### Tests
+
+- `tests/test_sw.html` lädt jetzt `version.js`, leitet CACHE_NAME analog
+  zur SW-Logik ab. Neue Tests: „CACHE_NAME wird aus APP_VERSION
+  abgeleitet" und „APP_SHELL enthält version.js".
+
+### Release-Workflow
+
+- Ab v1.3.12: nur noch `version.js` (APP_VERSION) + `make-release.ps1`
+  (Version-String) + `README.md` bumpen. `sw.js` und `tests/test_sw.html`
+  ziehen automatisch nach. Release-Skill `lifeguardclock-release`
+  entsprechend ausgedünnt.
+
+### Service Worker
+
+- `CACHE_NAME` jetzt `lgc-shell-v1.3.12` (auto-derived).
+
+### Version
+
+- `APP_VERSION = '1.3.12'`
+
+---
+
 ## [1.3.11] – 2026-05-26
 
 ### Behoben (kritisch P0)
