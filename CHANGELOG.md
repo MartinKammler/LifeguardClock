@@ -4,6 +4,31 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.3.11] – 2026-05-26
+
+### Behoben (kritisch P0)
+
+- **Dashboard zählte gelöschte Einträge mit** (`dashboard-app.js`):
+  Beim Import aus File-Load, Ordner-Load und Cloud-Load wurden
+  Tombstones (`deleted: true`) nicht herausgefiltert. Konsequenz:
+  Stunden-Summen (Wachdienst, Sanitätsdienst etc.) konnten Einträge
+  enthalten, die im Editor längst gelöscht waren. Editor zeigte
+  korrekte Werte, Dashboard zeigte zu hohe.
+- Fix: `takeUniqueImportedEntries` filtert Tombstones direkt nach der
+  Normalisierung weg (Single-Choke-Point für alle drei Load-Pfade).
+  Zusätzlich defensive Filterung in `buildDB`-Pair-Walk, falls neue
+  Load-Pfade an `takeUniqueImportedEntries` vorbeigeführt werden.
+
+### Service Worker
+
+- `CACHE_NAME` auf `lgc-shell-v47` erhöht.
+
+### Version
+
+- `APP_VERSION = '1.3.11'`
+
+---
+
 ## [1.3.10] – 2026-05-26
 
 ### Behoben
