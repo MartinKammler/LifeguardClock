@@ -182,6 +182,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       }
       const uniqueEntries = [];
       for (const entry of entries) {
+        if (entry.deleted) continue;  // Tombstones nicht ins Dashboard übernehmen
         const key = String(entry.id);
         if (seenEntryIds.has(key)) continue;
         seenEntryIds.add(key);
@@ -289,6 +290,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       for (const [day, log] of Object.entries(allByDay)) {
         const groups = {};
         for (const e of log) {
+          if (e.deleted) continue;  // defensiv: Tombstones zählen nicht in Pair-Walk / Summen
           if (!e.nutzer || !e.typ) continue;
           const k = `${e.nutzer}\0${e.typ}`;
           if (!groups[k]) groups[k] = [];

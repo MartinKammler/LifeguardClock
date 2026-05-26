@@ -1,59 +1,77 @@
-# Release Notes – LifeguardClock v1.3.10
+# Release Notes – LifeguardClock v1.3.11
 
-## Hotfix: ⚠-Markierungen auf legitimen Live-Pairs verschwunden
+## Kritisch: Dashboard ignoriert jetzt Tombstones
 
 ---
 
 ## Was war kaputt
 
-Die Tabellen-Validation `validatePairs` im Editor übersprang
-Tombstones nicht. Wenn in der Cloud-PIF zwischen einem Live-Start und
-einem Live-Stop tombstonete Einträge der gleichen Person/Typ lagen,
-„zerschoss" die Walk-Logik das echte Paar:
+Beim Import von PIF-Dateien (File-Load, Ordner-Load, Cloud-Load) hat
+`dashboard-app.js` Tombstones (`deleted: true`) wie normale Einträge
+behandelt:
 
-```
-14:30 start (LIVE)          → openStart = 14:30
-15:06 start (Tombstone)     → "double start!" — flagt 14:30 mit ⚠
-15:06 stop  (Tombstone)     → pair, openStart=null
-...
-18:20 stop  (LIVE)          → "stop ohne start!" — flagt 18:20 mit ⚠
-```
+- Stundensummen pro Person/Typ enthielten gelöschte Pairs
+- Pair-Walk berechnete Dauern aus tombstoneten Start/Stop-Zeitstempeln
 
-Im Display fielen die Tombstones weg (visibleLog filtert sie korrekt),
-aber die Warnungen blieben auf den legitimen Einträgen sichtbar — ohne
-nachvollziehbaren Grund für den User.
+Editor zeigte korrekte Werte, Dashboard meldete zu hohe — gefährlich
+weil das Dashboard für die Stunden-Auswertung der Hauptzugang ist.
 
 ---
 
 ## Fix
 
-Eine Zeile in `validatePairs`:
+Single-Choke-Point in `takeUniqueImportedEntries` — das wird von allen
+drei Import-Pfaden (`processFiles` für File/Ordner sowie Cloud-Load)
+aufgerufen:
+
+```diff
+  for (const entry of entries) {
++   if (entry.deleted) continue;  // Tombstones nicht ins Dashboard übernehmen
+    const key = String(entry.id);
+    if (seenEntryIds.has(key)) continue;
+    seenEntryIds.add(key);
+    uniqueEntries.push(entry);
+  }
+```
+
+Zusätzlich defensive Filterung in `buildDB` Pair-Walk:
 
 ```diff
   for (const e of log) {
-+   if (e.deleted) continue;
-    const k = `${e.nutzer}|${e.typ}`;
++   if (e.deleted) continue;  // defensiv falls neue Load-Pfade kommen
+    if (!e.nutzer || !e.typ) continue;
     ...
   }
 ```
 
-Damit verhält sich die Tabellen-Validation konsistent zum Rest der
-Tombstone-Filterung (visibleLog, buildValidationIssues, removeShortPairs,
-removeOrphanStops, pushUserPif). Eine Klasse von „vergessen den
-Tombstone-Filter zu setzen"-Bug — Geschwister von v1.3.8 normalizeLogEntries.
+Beide Stellen sind nötig: der eine schützt die Daten-Pipeline, der
+andere die Auswertungs-Pipeline. Defense in depth.
 
-**Service Worker:** `CACHE_NAME → lgc-shell-v46`.
-**`APP_VERSION → 1.3.10`**.
+**Service Worker:** `CACHE_NAME → lgc-shell-v47`.
+**`APP_VERSION → 1.3.11`**.
 
 ---
 
 ## Datenmigration
 
-**Keine.** Reine Display-Logik. Nach Reload sind die fälschlichen
-⚠-Markierungen weg.
+**Keine.** Reine Read-Path-Korrektur. PIFs bleiben unverändert.
+
+---
+
+## Vorhergehende Tombstone-Filter-Lücken — jetzt komplett
+
+| Release | Lücke | Status |
+|---|---|---|
+| v1.3.8 | `normalizeLogEntries` (Editor-Load) stripte deleted-Flag | gefixt |
+| v1.3.10 | `validatePairs` (Editor-Tabelle) hatte keinen Filter | gefixt |
+| v1.3.11 | `dashboard-app.js` Import + Pair-Walk hatten keinen Filter | gefixt |
+
+Damit sollten Tombstones jetzt überall im System konsistent
+behandelt werden.
 
 ---
 
 ## Restrisiken
 
-- Keine. Reiner UI-Fix.
+- Keine — eine Filter-Erweiterung, kein Verhaltens-Wechsel an Daten
+  oder Speicher.
