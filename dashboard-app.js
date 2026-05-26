@@ -200,6 +200,8 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       const entries      = [];
       const seenFiles    = new Set();
       const seenEntryIds = new Set();  // verhindert Doppelzählung wenn PIF + Gerätedatei geladen
+      let pifCount    = 0;
+      let deviceCount = 0;
       for (const file of fileList) {
         const isPIF    = /^lgc_pif_.+_\d{4}-\d{2}\.json$/.test(file.name);
         const isDevice = /^lgc_.*\d{4}-\d{2}-\d{2}\.json$/.test(file.name);
@@ -209,6 +211,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
         try {
           const json = JSON.parse(await file.text());
           if (isPIF) {
+            pifCount++;
             const byDay = {};
             for (const e of takeUniqueImportedEntries(json.entries || [], seenEntryIds, file.name)) {
               const day = entryLogicalDay(e.zeitstempel);
@@ -218,6 +221,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
             for (const [day, log] of Object.entries(byDay)) entries.push({ day, log });
           } else {
             if (Array.isArray(json.log)) {
+              deviceCount++;
               const byDay = {};
               for (const e of takeUniqueImportedEntries(json.log, seenEntryIds, file.name)) {
                 const day = entryLogicalDay(e.zeitstempel);
@@ -232,6 +236,15 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       if (entries.length === 0) {
         showToast('Keine gültigen lgc_*.json Dateien gefunden.');
         return;
+      }
+      // Warnung wenn Gerätedateien dabei sind: das sind nur Backups, die offizielle
+      // Auswertungsquelle sind PIF-Dateien. Gerätedateien können nicht-konsolidierte
+      // oder anders strukturierte Einträge enthalten.
+      if (deviceCount > 0) {
+        const msg = pifCount > 0
+          ? `⚠ ${deviceCount} Gerätedatei(en) zusätzlich zu ${pifCount} PIF(s) geladen. Gerätedateien sind nur Backup — Summen können abweichen.`
+          : `⚠ ${deviceCount} Gerätedatei(en) geladen. Das sind Backups — für offizielle Auswertung PIF-Dateien (lgc_pif_*) laden.`;
+        showToast(msg);
       }
       DB = buildDB(entries);
       buildTypeList(DB.typeTotals);

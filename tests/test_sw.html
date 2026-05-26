@@ -21,6 +21,8 @@
 <div id="output"></div>
 <div id="summary"></div>
 
+<!-- version.js liefert APP_VERSION (Single Source). sw.js leitet CACHE_NAME daraus ab. -->
+<script src="../version.js"></script>
 <script>
 /* ── Mini Test-Runner ─────────────────────────────────────────── */
 const results = [];
@@ -42,15 +44,22 @@ function escHtml(s) {
    SW-Logik extrahiert (ohne Service Worker Globals)
    ══════════════════════════════════════════════════════════════ */
 
-const CACHE_NAME = 'lgc-shell-v47';
+// Spiegelt die sw.js-Logik: CACHE_NAME wird aus APP_VERSION (version.js) abgeleitet.
+const _APP_VERSION_FOR_CACHE = (typeof APP_VERSION === 'string') ? APP_VERSION : '0';
+const CACHE_NAME = 'lgc-shell-v' + _APP_VERSION_FOR_CACHE;
 const APP_SHELL = [
   './LifeguardClock.html',
   './admin.html',
   './dashboard.html',
   './editor.html',
   './manifest.json',
+  './manifest-editor.json',
+  './manifest-dashboard.json',
   './Logo.png',
+  './Logo-Editor.png',
+  './Logo-Dashboard.png',
   './jsqr.min.js',
+  './version.js',
   './lifeguardclock.js',
   './admin-app.js',
   './dashboard-app.js',
@@ -87,6 +96,18 @@ suite('SW Konfiguration');
 await test('CACHE_NAME ist gesetzt', () => {
   assert(CACHE_NAME && CACHE_NAME.length > 0, 'CACHE_NAME soll nicht leer sein');
   assert(CACHE_NAME.startsWith('lgc-'), 'CACHE_NAME soll mit lgc- beginnen');
+});
+
+await test('CACHE_NAME wird aus APP_VERSION abgeleitet', () => {
+  assert(typeof APP_VERSION === 'string' && APP_VERSION.length > 0,
+    'APP_VERSION muss aus version.js geladen sein');
+  assertEqual(CACHE_NAME, 'lgc-shell-v' + APP_VERSION,
+    'CACHE_NAME muss "lgc-shell-v" + APP_VERSION sein (Single Source: version.js)');
+});
+
+await test('APP_SHELL enthält version.js (für SW-importScripts)', () => {
+  assert(APP_SHELL.some(p => p.includes('version.js')),
+    'APP_SHELL soll version.js enthalten — sonst kann SW APP_VERSION nicht laden');
 });
 
 await test('APP_SHELL enthält LifeguardClock.html', () => {

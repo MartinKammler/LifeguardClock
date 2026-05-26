@@ -7,7 +7,8 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
 
   /* ── State ─────────────────────────────────────────── */
   let users = [];          // array of user objects (live)
-  let removedIds = [];     // Tombstone-Liste gelöschter Nutzer-IDs (wird in Cloud gespeichert)
+  let removedIds = [];     // Tombstone-IDs (Legacy-Format, rückwärtskompatibel)
+  let removedUsers = [];   // Tombstone-Liste mit Metadaten: {id, name, deletedAt, deletedBy}
   let usersVersion = 1;
   let _globalTypes = [];   // Globale Typen aus lgc_types.json (live)
   let _events      = [];   // Events aus lgc_events.json (live)
@@ -191,6 +192,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
         setStatus('green', 'Verbunden (neu)');
         users = [];
         removedIds = []; // neuer Endpunkt – keine alten Tombstones übertragen
+        removedUsers = [];
         renderTable();
         if (!silent) toast('Datei noch nicht vorhanden – wird beim ersten Speichern erstellt.', 'info');
         return;
@@ -204,7 +206,19 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       if (users.length !== rawUsers.length) {
         console.warn(`[lgc-admin] loadUsers: ${rawUsers.length - users.length} ungültige Einträge verworfen`);
       }
-      removedIds = Array.isArray(data.removedIds) ? data.removedIds : [];
+      // Tombstones: bevorzugt removedUsers (mit Metadaten), Legacy-Fallback auf removedIds.
+      // Wenn beide existieren: removedUsers ist Quelle, removedIds wird daraus abgeleitet.
+      removedUsers = Array.isArray(data.removedUsers) ? data.removedUsers : [];
+      const legacyIds = Array.isArray(data.removedIds) ? data.removedIds : [];
+      if (removedUsers.length) {
+        removedIds = removedUsers.map(r => r.id);
+      } else if (legacyIds.length) {
+        removedIds = legacyIds;
+        // Legacy in neues Format heben (Metadaten leer, beim nächsten Save aktualisiert)
+        removedUsers = legacyIds.map(id => ({ id, name: '', deletedAt: '', deletedBy: '' }));
+      } else {
+        removedIds = [];
+      }
       setStatus('green', 'Verbunden');
       renderTable();
       if (!silent) toast(`${users.length} Nutzer geladen.`, 'ok');
@@ -244,7 +258,8 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
         exported: new Date().toISOString(),
         count: users.length,
         users: users,
-        removedIds: removedIds,
+        removedIds: removedIds,     // Legacy-Feld für rückwärtskompatibles Lesen
+        removedUsers: removedUsers,  // Neues Format mit Metadaten
       };
       const url = dirUrl + '/lgc_users.json';
       const res = await fetch(url, {
@@ -457,7 +472,16 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
     if (!user) return;
     if (!confirm(`Nutzer "${user.name}" wirklich löschen?`)) return;
     users = users.filter(u => u.id !== userId);
+    // Tombstone in beiden Formaten schreiben (rückwärtskompatibel + auditierbar)
     if (!removedIds.includes(userId)) removedIds.push(userId);
+    if (!removedUsers.some(r => r.id === userId)) {
+      removedUsers.push({
+        id: userId,
+        name: user.name,
+        deletedAt: new Date().toISOString(),
+        deletedBy: 'admin',
+      });
+    }
     saveToCloud();
     renderTable();
     toast(`${user.name} gelöscht.`, 'info');
@@ -526,7 +550,9 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       version: usersVersion,
       exported: new Date().toISOString(),
       count: users.length,
-      users: users
+      users: users,
+      removedIds: removedIds,      // Tombstones MIT-exportieren, sonst kommen sie beim Restore wieder
+      removedUsers: removedUsers,  // gleiche Logik, neues Format
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');

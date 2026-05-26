@@ -1559,26 +1559,32 @@ function addPair(nutzer, typ, vonIso, bisIso) {
 }
 
 // Holt einen Monats-PIF aus der Cloud (erstellt ihn falls nicht vorhanden) und fügt Einträge hinzu.
+// 3-way merge mit leerem Snapshot: rein additive Operation — wir behaupten keinen
+// Vorzustand, sondern mischen unsere neuen Einträge in den frischen Cloud-Stand.
+// Schließt das Race-Window zwischen GET und PUT analog zu saveToCloud / savePifHrefs.
+// mergeWithFreshCloud dedupliziert automatisch (Tablet-Push während unserer Operation
+// bleibt erhalten, Doppelklick/Retry kommt nicht zu Duplikaten).
 async function _saveEntriesToCloudPif(userId, month, entries, creds) {
   const base = cloudDavBase(creds);
   const auth = cloudAuth(creds);
   const url  = `${base}/lgc_pif_${userId}_${month}.json`;
 
+  // GET aktueller Cloud-Stand (404 → neuer PIF wird gleich angelegt)
   let pif;
+  let freshEntries = [];
   const r = await fetch(url, { headers: { Authorization: auth }, cache: 'no-store' });
   if (r.ok) {
     pif = await r.json();
-    if (!Array.isArray(pif.entries)) pif.entries = [];
-    // ID-Dedup: Einträge die bereits in Cloud sind (z.B. nach Retry) nicht doppelt
-    // einfügen. Schützt vor Duplikaten bei Double-Click oder Netzwerk-Retry.
-    const existingIds = new Set(pif.entries.map(e => String(e.id)));
-    const toAdd = entries.filter(e => !existingIds.has(String(e.id)));
-    pif.entries.push(...toAdd);
+    freshEntries = Array.isArray(pif.entries) ? pif.entries : [];
   } else if (r.status === 404) {
-    pif = { version: 1, userId, month, entries };
+    pif = { version: 1, userId, month, entries: [] };
   } else {
     throw new Error(`HTTP ${r.status}`);
   }
+
+  // 3-way merge: snapshot leer → keine Deletes, nur Adds; freshEntries bleibt
+  // vollständig erhalten (inkl. evtl. zwischenzeitlicher Tablet-Pushes).
+  pif.entries = mergeWithFreshCloud(freshEntries, entries, []);
 
   const putR = await fetch(url, {
     method: 'PUT',
