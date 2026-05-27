@@ -1,24 +1,36 @@
-# Release Notes – LifeguardClock v1.3.13
+# Release Notes – LifeguardClock v1.3.14
 
-## Stündlicher Event-Sync (Bugfix)
+## Event-Sync-Härtung (Follow-up zu v1.3.13)
 
 ---
 
 ## Was neu ist
 
-### Sonderevents werden jetzt stündlich nachgeladen
+v1.3.13 hat den stündlichen Event-Sync eingeführt. In der Praxis zeigten
+sich zwei Folgeprobleme, die dieses Release behebt.
 
-**Problem:** `silentConfigCheck` — die Funktion, die `lgc_events.json` aus der
-Cloud lädt — wurde bisher nur einmal beim App-Start aufgerufen. Wenn der Admin
-ein Sonderevent anlegt, während die Stempeluhr auf dem Tablet bereits läuft,
-erfuhr die App davon nichts. Das Tablet arbeitete mit `ACTIVE_EVENT = null` und
-verwendete damit die Default-Zeitfenster statt der Event-Übersteuerung. Konnte
-das Event ein Zeitfenster weiten, das der Default nicht abdeckt, war
-Einstempeln in diesem Zeitraum nicht möglich.
+### 1) Dashboard rendert nach Event-Sync neu
 
-**Fix:** Ein `setInterval` ruft `silentConfigCheck` jetzt einmal pro Stunde im
-Hintergrund auf (`lifeguardclock.js`). Damit werden Events, Typen und das
-Deploy-Signal regelmäßig ohne Tablet-Neustart aktualisiert.
+Bisher hat `silentConfigCheck` nach dem Setzen von `ACTIVE_EVENT` nur
+das Header-Badge (`📅`) aktualisiert. Ein eingeloggter Nutzer im Dashboard
+sah weiter den alten Stempel-Button — disabled mit dem alten Zeitfenster
+im Notice-Text. Selbst wenn das Event jetzt erlaubt hätte, hätte der
+Button die UI-Interaktion blockiert.
+
+Jetzt wird `syncDashboard()` aufgerufen, sobald sich `ACTIVE_EVENT` durch
+einen Sync verändert hat. Buttons werden enabled/disabled neu berechnet,
+Notice-Texte spiegeln das aktuelle Zeitfenster.
+
+### 2) Tageswechsel triggert Event-Reload
+
+`checkDayBoundary` (alle 30 s) erkannte zwar den 4-Uhr-Tageswechsel und
+schloss offene Sitzungen, lud aber keine Events neu. Folge: Wenn der
+letzte Cloud-Sync vor 04:00 lief (z. B. 03:30), griff das neue
+Tagesdatum erst beim nächsten stündlichen Sync — Verzögerung bis zu 60 min.
+
+`checkDayBoundary` ruft jetzt am Ende `silentConfigCheck()` auf
+(fire-and-forget). Damit kennt das Tablet ein Tages-Event ab der ersten
+Sekunde des neuen Tages.
 
 ---
 
@@ -26,13 +38,14 @@ Deploy-Signal regelmäßig ohne Tablet-Neustart aktualisiert.
 
 | Datei | Änderung |
 |---|---|
-| `lifeguardclock.js` | `setInterval(() => silentConfigCheck(), 60 * 60 * 1000)` nach dem Startup-Timeout |
+| `lifeguardclock.js` | `silentConfigCheck` setzt `prev`, vergleicht via JSON.stringify und ruft `syncDashboard()` bei Diff (wenn `currentUser`) |
+| `lifeguardclock.js` | `checkDayBoundary` ruft am Ende `silentConfigCheck()` |
 
 ---
 
 ## Service Worker
 
-- `CACHE_NAME`: `lgc-shell-v1.3.13` (automatisch aus `APP_VERSION` abgeleitet)
+- `CACHE_NAME`: `lgc-shell-v1.3.14` (automatisch aus `APP_VERSION` abgeleitet)
 
 ## Migration / Update-Hinweise
 
