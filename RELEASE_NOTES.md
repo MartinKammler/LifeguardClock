@@ -1,36 +1,50 @@
-# Release Notes – LifeguardClock v1.3.14
+# Release Notes – LifeguardClock v1.3.15
 
-## Event-Sync-Härtung (Follow-up zu v1.3.13)
+## State-Log-Reconciliation: Doppelstart/Doppelstop verhindert
 
 ---
 
 ## Was neu ist
 
-v1.3.13 hat den stündlichen Event-Sync eingeführt. In der Praxis zeigten
-sich zwei Folgeprobleme, die dieses Release behebt.
+### Problem
 
-### 1) Dashboard rendert nach Event-Sync neu
+In der Praxis trat folgender Fall auf: Nach einem 6-Stunden-Auto-Stop des
+Sanitätsdienstes konnte ein Nutzer manuell nochmal stoppen — der Auto-Stop
+und ein zusätzlicher Stop landeten beide im Log, mit überlappender
+Session-Berechnung. Ähnlich bei Doppelstarts über zwei Geräte.
 
-Bisher hat `silentConfigCheck` nach dem Setzen von `ACTIVE_EVENT` nur
-das Header-Badge (`📅`) aktualisiert. Ein eingeloggter Nutzer im Dashboard
-sah weiter den alten Stempel-Button — disabled mit dem alten Zeitfenster
-im Notice-Text. Selbst wenn das Event jetzt erlaubt hätte, hätte der
-Button die UI-Interaktion blockiert.
+### Ursache
 
-Jetzt wird `syncDashboard()` aufgerufen, sobald sich `ACTIVE_EVENT` durch
-einen Sync verändert hat. Buttons werden enabled/disabled neu berechnet,
-Notice-Texte spiegeln das aktuelle Zeitfenster.
+`handleAction` prüfte nur den lokalen `state`-Cache (`lgc_state` im
+localStorage), nicht das tatsächliche Log. Wenn beide auseinanderlaufen
+— etwa durch Cloud-Merge, Editor-Korrektur, gleichzeitige Aktion auf
+mehreren Geräten — konnte ein bereits geschlossener Stempel erneut
+gestoppt oder ein offener Stempel doppelt gestartet werden.
 
-### 2) Tageswechsel triggert Event-Reload
+### Fix
 
-`checkDayBoundary` (alle 30 s) erkannte zwar den 4-Uhr-Tageswechsel und
-schloss offene Sitzungen, lud aber keine Events neu. Folge: Wenn der
-letzte Cloud-Sync vor 04:00 lief (z. B. 03:30), griff das neue
-Tagesdatum erst beim nächsten stündlichen Sync — Verzögerung bis zu 60 min.
+`handleAction` reconciled jetzt zuerst `state` mit dem lokalen Log
+(„Log gewinnt"). Danach greifen zwei neue Schranken:
 
-`checkDayBoundary` ruft jetzt am Ende `silentConfigCheck()` auf
-(fire-and-forget). Damit kennt das Tablet ein Tages-Event ab der ersten
-Sekunde des neuen Tages.
+| Aktion | Bedingung | Verhalten |
+|---|---|---|
+| `start` | Typ ist im Log bereits aktiv und hat **kein** `maxDurationMs` | Toast „bereits aktiv seit HH:MM", kein neuer Eintrag |
+| `start` | Typ ist aktiv und hat `maxDurationMs` (Wach-/Sanitätsdienst) | wie bisher: „Verlängern"-Pfad |
+| `stop` | Typ ist im Log nicht aktiv | Toast „nicht aktiv", kein neuer Eintrag |
+| `stop` | Typ ist aktiv | wie bisher: Stop wird geschrieben |
+
+### Side-Effect: Cross-Device-Konflikte
+
+Wenn Tablet A einen Start in die Cloud schreibt und Tablet B beim
+nächsten PIF-Sync diesen Start im Log sieht, blockiert Tablet B jetzt
+einen weiteren Start für denselben Typ. Bisher wäre er trotzdem möglich
+gewesen, weil Tablet B's `state` den Cloud-Start noch nicht reflektierte.
+
+### Bekannte Einschränkung
+
+Echte gleichzeitige Klicks auf zwei Geräten (Sekundenbruchteil) können
+weiterhin in zwei parallelen Sessions resultieren — Cloud-side Locking
+ist nicht implementiert. In der DLRG-Praxis sehr unwahrscheinlich.
 
 ---
 
@@ -38,14 +52,13 @@ Sekunde des neuen Tages.
 
 | Datei | Änderung |
 |---|---|
-| `lifeguardclock.js` | `silentConfigCheck` setzt `prev`, vergleicht via JSON.stringify und ruft `syncDashboard()` bei Diff (wenn `currentUser`) |
-| `lifeguardclock.js` | `checkDayBoundary` ruft am Ende `silentConfigCheck()` |
+| `lifeguardclock.js` | `handleAction` reconciled state↔Log, neue start/stop-Schranken |
 
 ---
 
 ## Service Worker
 
-- `CACHE_NAME`: `lgc-shell-v1.3.14` (automatisch aus `APP_VERSION` abgeleitet)
+- `CACHE_NAME`: `lgc-shell-v1.3.15` (automatisch aus `APP_VERSION` abgeleitet)
 
 ## Migration / Update-Hinweise
 

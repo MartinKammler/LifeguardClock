@@ -4,6 +4,37 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.3.15] – 2026-05-27
+
+### Behoben
+
+- **Doppelstart/Doppelstop bei state-Log-Drift verhindert**
+  (`lifeguardclock.js`, `handleAction`): Bisher wurde nur der lokale
+  `state`-Cache geprüft. Bei Multi-Device-Sync, Editor-Korrekturen oder
+  stale UI konnte ein bereits gestoppter Typ erneut gestoppt werden
+  (oder ein aktiver Typ doppelt gestartet). Konkretes Symptom: nach
+  Auto-Stop nach 6h Sanitätsdienst war ein weiterer manueller Stop
+  möglich; Sessions konnten parallel laufen.
+- **State-Log-Reconciliation** (`lifeguardclock.js`, `handleAction`):
+  Vor jeder Aktion gewinnt das lokale Log über den state-Cache.
+  `getTypeStartMs` ist die Wahrheit; `state[key]` wird ggf. korrigiert.
+- **Start-Schranke für nicht-verlängerbare Typen**: Start wird abgelehnt
+  wenn bereits aktiv (Toast „bereits aktiv seit HH:MM"). Typen mit
+  `maxDurationMs` (Wachdienst, Sanitätsdienst) laufen weiterhin in den
+  bestehenden Verlängern-Pfad.
+- **Stop-Schranke**: Stop wird abgelehnt wenn nicht aktiv (Toast
+  „nicht aktiv"). Schützt vor Doppel-Stop und stale-UI-Race.
+
+### Service Worker
+
+- `CACHE_NAME` jetzt `lgc-shell-v1.3.15` (auto-derived).
+
+### Version
+
+- `APP_VERSION = '1.3.15'`
+
+---
+
 ## [1.3.14] – 2026-05-27
 
 ### Behoben

@@ -1279,6 +1279,31 @@ function handleAction(key, action) {
   const now      = new Date();
   const messages = [];
 
+  // Defense-in-Depth: Lokales Log gewinnt über state-Cache.
+  // Verhindert Doppelstart/Doppelstop wenn state und Log driften
+  // (z. B. nach Cloud-Merge, localStorage-Bereinigung, vergessenem Stempel).
+  const startMs       = getTypeStartMs(currentUser.name, type.logType);
+  const logSaysActive = startMs !== null;
+  if (logSaysActive !== !!getUserState(currentUser.id)[key]) {
+    setTypeActive(currentUser.id, key, logSaysActive);
+  }
+
+  // Start blockieren wenn bereits aktiv und nicht verlängerbar (z. B. Anwesenheit).
+  // Typen mit maxDurationMs laufen in den "Verlängern"-Pfad unten.
+  if (action === 'start' && logSaysActive && !type.maxDurationMs) {
+    const since = new Date(startMs).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    showToast(`${type.label}: bereits aktiv seit ${since}`);
+    syncDashboard();
+    return;
+  }
+
+  // Stop blockieren wenn nicht aktiv (z. B. nach Auto-Stop, stale UI, Race).
+  if (action === 'stop' && !logSaysActive) {
+    showToast(`${type.label}: nicht aktiv`);
+    syncDashboard();
+    return;
+  }
+
   // "Verlängern" für Typen mit maxDurationMs, wenn bereits aktiv
   if (action === 'start' && type.maxDurationMs) {
     const state = getUserState(currentUser.id);
