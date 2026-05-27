@@ -1787,7 +1787,7 @@ function renderTable(issues) {
         <td><span class="${hasIssue ? 'pair-warn' : 'pair-ok'}" title="${hasIssue ? 'Kein passendes Gegenstück' : 'Paar vollständig'}">${hasIssue ? '⚠' : '✓'}</span></td>
         <td>${e.nutzer ? escHtml(e.nutzer) : '<em style="color:var(--text-3)">—</em>'}</td>
         <td><span class="badge-typ" style="background:${ti.dim};color:${ti.main}">${escHtml(ti.label)}</span></td>
-        <td><span class="badge-aktion ${e.aktion}">${e.aktion}</span></td>
+        <td><span class="badge-aktion ${e.aktion}">${e.aktion}</span>${e.auto ? ' <span class="badge-auto" title="Automatisch erzeugter Stop">Auto</span>' : ''}</td>
         <td class="ts-cell">${fmtDatetime(e.zeitstempel)}</td>
         <td class="dur-cell">${e.aktion==='stop' ? fmtMs(e.dauer_ms) : '—'}</td>
         <td class="act-cell">

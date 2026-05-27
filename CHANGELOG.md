@@ -4,6 +4,44 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.3.16] – 2026-05-27
+
+### Geändert
+
+- **Auto-Stop-Tooltip korrigiert** (`lifeguardclock.js`): Der Tooltip am
+  „Auto"-Badge im Stempeluhr-Admin-Log-Viewer lautete fälschlich
+  „Automatisch beim Schließen der Seite". Aktuell: „Automatisch
+  erzeugter Stop" — passt zu allen Auto-Stop-Quellen (Max-Dauer,
+  Zeitfenster-Ende, Tageswechsel, Admin-Stopp).
+
+### Hinzugefügt
+
+- **Auto-Badge im Editor** (`editor-app.js`, `editor.html`): Stop-Einträge
+  mit `auto: true` werden in der Editor-Tabelle mit einem orangen
+  „Auto"-Badge gekennzeichnet (Tooltip: „Automatisch erzeugter Stop").
+  Erleichtert Korrekturen, weil automatische und manuelle Stops sofort
+  unterscheidbar sind.
+- **Notfallmodus-Hinweis im Stempeluhr-Admin** (`LifeguardClock.html`):
+  Banner unter den Admin-Tabs weist darauf hin, dass Korrekturen regulär
+  über den Editor erfolgen sollen; der Stempeluhr-Admin ist nur für
+  Notfälle und Cloud-Einrichtung gedacht.
+- **Betriebsregeln-Abschnitt** (`DOKUMENTATION.md`): Neuer Abschnitt
+  „Empfohlene Betriebsregeln" dokumentiert Multi-Device-Empfehlungen,
+  Editor-vs-Stempeluhr-Admin-Trennung und Verhalten bei Auto-Stops.
+- **Tests für state↔Log-Reconciliation** (`tests/test_LifeguardClock.html`):
+  Neue Suite mit 4 Fällen — state drift in beide Richtungen,
+  Auto-Stop-Folgeverhalten, frischer State nach PIF-Merge.
+
+### Service Worker
+
+- `CACHE_NAME` jetzt `lgc-shell-v1.3.16` (auto-derived).
+
+### Version
+
+- `APP_VERSION = '1.3.16'`
+
+---
+
 ## [1.3.15] – 2026-05-27
 
 ### Behoben

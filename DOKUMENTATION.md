@@ -669,6 +669,28 @@ im localStorage gespeichert.
 
 ---
 
+## Empfohlene Betriebsregeln
+
+LifeguardClock verzichtet bewusst auf serverseitiges Locking (ETag/If-Match).
+Damit Multi-Device-Konflikte selten bleiben, gelten folgende Regeln:
+
+- **Primäre Stempeluhr fest am Einsatzort.** Smartphones nur als Ergänzung,
+  nicht parallel für dieselbe Person.
+- **Nicht gleichzeitig** dieselbe Person auf zwei Geräten starten oder stoppen.
+  Die App reconciled `state` und Log lokal (v1.3.15+); gleichzeitige Clicks
+  auf zwei Geräten können in Sekundenbruchteilen aber überlappende Sessions
+  erzeugen.
+- **Korrekturen im Editor** (`editor.html`, am Laptop), nicht im Admin-Modus
+  der Stempeluhr. Der Stempeluhr-Admin ist Notfall- und Cloud-Einrichtungs-Modus.
+- **Admin-Änderungen** (Typen, Events, Nutzer) möglichst außerhalb aktiver
+  Stempelzeiten — Geräte ziehen Änderungen erst beim nächsten Sync (bis 1 h).
+- **Automatisch erzeugte Stops** (`auto: true` im Log) entstehen durch:
+  Max-Dauer erreicht, Zeitfenster-Ende, Tageswechsel (04:00), Admin-Stopp.
+  Sie sind regulär; die Stempeluhr verhindert seit v1.3.15 einen zusätzlichen
+  manuellen Stop nach Auto-Stop.
+
+---
+
 ## Crash-Recovery & Sicheres Herunterfahren
 
 ### Crash-Recovery
