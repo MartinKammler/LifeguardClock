@@ -617,6 +617,9 @@ function checkDayBoundary(now = new Date()) {
     saveAllStates(allStates);
     writeLocalBackup();
   }
+  // Beim Tageswechsel sofort Events/Typen neu laden – Events sind tagesbasiert,
+  // damit ein neuer Eventtag nicht erst beim nächsten stündlichen Sync greift.
+  silentConfigCheck();
 }
 setInterval(checkDayBoundary, 30000);
 
@@ -2009,8 +2012,14 @@ async function silentConfigCheck() {
       // Immer auswerten – auch leere/bereinigte Liste setzt ACTIVE_EVENT zurück
       const validEvents = Array.isArray(evData.events) ? evData.events.filter(_validCloudEvent) : [];
       const today = todayISO();
+      const prev  = ACTIVE_EVENT;
       ACTIVE_EVENT = validEvents.find(e => e.date === today) ?? null;
       updateEventBanner();
+      // Wenn sich das aktive Event geändert hat, Dashboard neu rendern,
+      // damit Buttons/Notices die neuen Zeitfenster reflektieren.
+      if (currentUser && JSON.stringify(prev) !== JSON.stringify(ACTIVE_EVENT)) {
+        syncDashboard();
+      }
     }
   } catch {}
   // ── Gerätespezifische Konfiguration prüfen ───────────────────

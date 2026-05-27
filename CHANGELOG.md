@@ -4,6 +4,32 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.3.14] – 2026-05-27
+
+### Behoben
+
+- **Dashboard-UI rendert nach Event-Sync neu** (`lifeguardclock.js`,
+  `silentConfigCheck`): Bisher wurde nach dem Laden eines neuen/geänderten
+  Events nur das `📅`-Badge im Header aktualisiert. Der eingeloggte Nutzer
+  sah weiter den alten Start-Button (disabled mit alten Zeitfenstern).
+  Jetzt ruft die Funktion `syncDashboard()` auf, wenn sich `ACTIVE_EVENT`
+  geändert hat — Buttons/Notices reflektieren sofort das neue Zeitfenster.
+- **Tageswechsel triggert Event-Reload** (`lifeguardclock.js`,
+  `checkDayBoundary`): Beim 4-Uhr-Tageswechsel wird `silentConfigCheck()`
+  sofort aufgerufen. Damit kennt das Tablet ein für „heute" neu gültiges
+  Event ab der ersten Sekunde des neuen Tages, statt erst beim nächsten
+  stündlichen Sync (max. 60 min Verzögerung).
+
+### Service Worker
+
+- `CACHE_NAME` jetzt `lgc-shell-v1.3.14` (auto-derived).
+
+### Version
+
+- `APP_VERSION = '1.3.14'`
+
+---
+
 ## [1.3.13] – 2026-05-27
 
 ### Behoben
