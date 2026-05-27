@@ -3822,8 +3822,9 @@ function closeSplash() {
 }
 document.querySelector('.app-brand').addEventListener('click', openSplash);
 
-// Stille Konfigurationsprüfung beim Start
+// Stille Konfigurationsprüfung beim Start + stündliche Wiederholung (Events, Typen, Deploy)
 setTimeout(() => silentConfigCheck(), 3000);
+setInterval(() => silentConfigCheck(), 60 * 60 * 1000);
 setTimeout(() => startBackgroundPifSync(), 4000);
 
 

@@ -1,112 +1,39 @@
-# Release Notes – LifeguardClock v1.3.12
+# Release Notes – LifeguardClock v1.3.13
 
-## Nutzer-Tombstones mit Metadaten, Dashboard-Härtung, automatisches Cache-Versioning
+## Stündlicher Event-Sync (Bugfix)
 
 ---
 
 ## Was neu ist
 
-### 1) Nutzer-Tombstones mit Metadaten
+### Sonderevents werden jetzt stündlich nachgeladen
 
-Beim Löschen eines Nutzers im Admin wird ein Eintrag in `removedUsers`
-geschrieben:
+**Problem:** `silentConfigCheck` — die Funktion, die `lgc_events.json` aus der
+Cloud lädt — wurde bisher nur einmal beim App-Start aufgerufen. Wenn der Admin
+ein Sonderevent anlegt, während die Stempeluhr auf dem Tablet bereits läuft,
+erfuhr die App davon nichts. Das Tablet arbeitete mit `ACTIVE_EVENT = null` und
+verwendete damit die Default-Zeitfenster statt der Event-Übersteuerung. Konnte
+das Event ein Zeitfenster weiten, das der Default nicht abdeckt, war
+Einstempeln in diesem Zeitraum nicht möglich.
 
-```json
-{
-  "id": "u…",
-  "name": "Max Mustermann",
-  "deletedAt": "2026-05-26T…",
-  "deletedBy": "admin"
-}
-```
-
-Parallel bleibt die Legacy-`removedIds`-Liste erhalten (rückwärtskompatibel).
-Damit ist nachvollziehbar, wer wann gelöscht wurde — Diagnose von
-versehentlichen Löschungen wird möglich.
-
-Tablet (`syncUsersFromCloud`) liest bevorzugt `removedUsers`, fällt auf
-`removedIds` zurück.
-
-### 2) Admin-Export enthält Tombstones
-
-Der „Export"-Button im Admin schreibt jetzt `removedIds` und
-`removedUsers` mit ins JSON. Vorher hätte das Wiederherstellen eines
-Exports gelöschte Nutzer „wiederbelebt".
-
-### 3) Dashboard-Warnung bei Gerätedateien
-
-Beim manuellen Ordner-Import meldet das Dashboard via Toast, wenn
-Gerätedateien (`lgc_<device>_<date>.json`) statt PIFs geladen wurden.
-Diese sind reine Backups — offizielle Auswertung läuft über PIFs.
-Cloud-Load ist bereits PIF-only, daher unverändert.
-
-### 4) SW `CACHE_NAME` aus `APP_VERSION` abgeleitet
-
-`sw.js` macht jetzt `importScripts('./version.js')` und baut
-`CACHE_NAME = 'lgc-shell-v' + APP_VERSION`. Damit kann es keine
-Drift mehr zwischen App-Version und Cache-Name geben — bei Release
-nur noch `version.js` bumpen. Browser detektieren auch
-importScripts-Änderungen für SW-Update (Chrome 67+/Firefox 56+).
-
-### 5) `_saveEntriesToCloudPif` 3-way merge
-
-Konsistent zu `saveToCloud` und `savePifHrefs`: statt GET+append+PUT
-jetzt `mergeWithFreshCloud` mit leerem Snapshot. Tablet-Pushes
-zwischen GET und PUT überleben.
+**Fix:** Ein `setInterval` ruft `silentConfigCheck` jetzt einmal pro Stunde im
+Hintergrund auf (`lifeguardclock.js`). Damit werden Events, Typen und das
+Deploy-Signal regelmäßig ohne Tablet-Neustart aktualisiert.
 
 ---
 
-## Geändert (Release-Workflow)
+## Technische Details
 
-Ab v1.3.12 sind beim Release nur noch 3 Dateien zu bumpen:
-
-| Datei | Was |
+| Datei | Änderung |
 |---|---|
-| `version.js` | `APP_VERSION` |
-| `make-release.ps1` | Default-Version-Param |
-| `README.md` | Beispiel-Command |
-
-NICHT mehr nötig:
-- `sw.js` (CACHE_NAME wird abgeleitet)
-- `tests/test_sw.html` (lädt `version.js` und leitet ab)
-
-Skill `lifeguardclock-release` entsprechend ausgedünnt.
-
----
-
-## Tests
-
-`tests/test_sw.html` lädt jetzt `../version.js`, leitet `CACHE_NAME`
-analog zur SW-Logik ab. Zwei neue Tests:
-- „CACHE_NAME wird aus APP_VERSION abgeleitet"
-- „APP_SHELL enthält version.js"
-
----
-
-## Datenmigration
-
-**Keine.** Alle Änderungen sind rückwärtskompatibel:
-- `removedUsers` ist additiv — alte Clients lesen `removedIds`
-- Cache-Name-Änderung führt zu sauberem SW-Update (alter Cache wird
-  durch `caches.delete` in `activate`-Handler entsorgt)
+| `lifeguardclock.js` | `setInterval(() => silentConfigCheck(), 60 * 60 * 1000)` nach dem Startup-Timeout |
 
 ---
 
 ## Service Worker
 
-- `CACHE_NAME` jetzt `lgc-shell-v1.3.12` (auto-derived).
-- `APP_SHELL` enthält `version.js` — wichtig, damit der SW die
-  Versionsquelle offline cacht.
+- `CACHE_NAME`: `lgc-shell-v1.3.13` (automatisch aus `APP_VERSION` abgeleitet)
 
----
+## Migration / Update-Hinweise
 
-## Restrisiken
-
-- Wenn `version.js` im SW-Kontext per `importScripts` nicht ladbar ist
-  (z.B. wegen Pfad-Fehler), fällt CACHE_NAME auf `lgc-shell-v0` zurück.
-  Sollte nicht passieren, da `version.js` Teil des APP_SHELL ist; aber
-  als Defense-in-depth markiert.
-- Tombstone-Metadaten `deletedBy: 'admin'` ist generisch — falls
-  später echte Admin-Identifikation gewünscht ist (z.B. „welcher
-  Admin hat gelöscht"), muss das Admin-Login auch eine Identität
-  führen.
+Keine Konfigurationsänderungen erforderlich.
