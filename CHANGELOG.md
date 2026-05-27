@@ -4,6 +4,27 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.3.13] – 2026-05-27
+
+### Behoben
+
+- **Stündlicher Event-Sync** (`lifeguardclock.js`): `silentConfigCheck` wurde
+  bisher nur einmal beim App-Start aufgerufen. Events aus `lgc_events.json`,
+  die der Admin nach dem letzten Tablet-Start anlegt, wurden nie nachgeladen —
+  die Stempeluhr arbeitete mit veralteten oder fehlenden Zeitfenstern.
+  Ein `setInterval` (60 Minuten) sorgt jetzt dafür, dass Events, Typen und
+  das Deploy-Signal regelmäßig im Hintergrund abgerufen werden.
+
+### Service Worker
+
+- `CACHE_NAME` jetzt `lgc-shell-v1.3.13` (auto-derived).
+
+### Version
+
+- `APP_VERSION = '1.3.13'`
+
+---
+
 ## [1.3.12] – 2026-05-26
 
 ### Hinzugefügt
