@@ -3343,7 +3343,7 @@ function renderAdmin() {
     const ac   = e.aktion === 'start' ? 'start' : 'stop';
     const al   = e.aktion === 'start' ? '&#x25B6; Start' : '&#x25A0; Stop';
     const tl   = TYPES.find(t => t.logType === e.typ)?.label || e.typ;
-    const autoTag = e.auto ? ' <span class="badge badge-auto" title="Automatisch beim Schlie&szlig;en der Seite">Auto</span>' : '';
+    const autoTag = e.auto ? ' <span class="badge badge-auto" title="Automatisch erzeugter Stop">Auto</span>' : '';
 
     return `
       <tr>

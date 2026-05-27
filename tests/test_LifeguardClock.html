@@ -3467,6 +3467,79 @@ await test('Einträge nicht in Zeitreihenfolge → trotzdem korrekt', () => {
 });
 
 /* ══════════════════════════════════════════════════════════════
+   Suite – Log gewinnt über State (v1.3.15 Reconciliation)
+══════════════════════════════════════════════════════════════ */
+// Nachbildung der Reconciliation-Logik aus handleAction (v1.3.15+).
+// Echte Funktion ist Teil von handleAction (DOM-abhängig), daher hier
+// als reine Logik gespiegelt.
+function _reconcileStateFromLog(userName, userId, type) {
+  const startMs = getTypeStartMs(userName, type.logType);
+  const logSaysActive = startMs !== null;
+  if (logSaysActive !== !!getAllStates()[userId]?.[type.key]) {
+    setStateActive(userId, type.key, logSaysActive);
+  }
+  return logSaysActive;
+}
+
+suite('Log gewinnt über State (Reconciliation)');
+
+await test('Fall A: state=aktiv, Log abgeschlossen → state wird auf false korrigiert', () => {
+  resetStore();
+  resetUsers();
+  pushLog({ nutzer: 'Test User', typ: 'wachdienst', aktion: 'start', zeitstempel: msAgo(120 * 60 * 1000) });
+  pushLog({ nutzer: 'Test User', typ: 'wachdienst', aktion: 'stop',  zeitstempel: msAgo(60 * 60 * 1000), dauer_ms: 3600000 });
+  setStateActive('test_user', 'wachdienst', true);  // drift
+
+  const type = TYPES.find(t => t.key === 'wachdienst');
+  const logSaysActive = _reconcileStateFromLog('Test User', 'test_user', type);
+
+  assertEqual(logSaysActive, false, 'Log soll geschlossen sein');
+  assertEqual(getAllStates()['test_user'].wachdienst, false, 'state.wachdienst soll auf false korrigiert sein');
+});
+
+await test('Fall B: state=nicht aktiv, Log offen → state wird auf true korrigiert', () => {
+  resetStore();
+  resetUsers();
+  pushLog({ nutzer: 'Test User', typ: 'wachdienst', aktion: 'start', zeitstempel: msAgo(60 * 60 * 1000) });
+  setStateActive('test_user', 'wachdienst', false);  // drift
+
+  const type = TYPES.find(t => t.key === 'wachdienst');
+  const logSaysActive = _reconcileStateFromLog('Test User', 'test_user', type);
+
+  assertEqual(logSaysActive, true, 'Log soll offen sein');
+  assertEqual(getAllStates()['test_user'].wachdienst, true, 'state.wachdienst soll auf true korrigiert sein');
+});
+
+await test('Fall C: nach Auto-Stop ist logSaysActive=false → Stop wäre blockiert', () => {
+  resetStore();
+  resetUsers();
+  const type = TYPES.find(t => t.key === 'wachdienst');
+  pushLog({ nutzer: 'Test User', typ: 'wachdienst', aktion: 'start', zeitstempel: msAgo(180 * 60 * 1000) });
+  pushLog({ nutzer: 'Test User', typ: 'wachdienst', aktion: 'stop',  zeitstempel: msAgo(60 * 60 * 1000), dauer_ms: type.maxDurationMs, auto: true });
+  setStateActive('test_user', 'wachdienst', false);  // checkTimeLimits hat schon false gesetzt
+
+  const logSaysActive = _reconcileStateFromLog('Test User', 'test_user', type);
+
+  assertEqual(logSaysActive, false, 'Auto-Stop schließt die Session → logSaysActive=false');
+  // handleAction(`stop`) würde mit `if (action === 'stop' && !logSaysActive) return` blockieren
+  // → kein zweiter Stop-Eintrag entsteht
+});
+
+await test('Fall D: offener Start ohne State-Eintrag (frisches Gerät nach PIF-Merge) → state wird gesetzt', () => {
+  resetStore();
+  resetUsers();
+  pushLog({ nutzer: 'Test User', typ: 'wachdienst', aktion: 'start', zeitstempel: msAgo(30 * 60 * 1000) });
+  // State leer (frischer localStorage, aber Log via PIF-Merge bereits da)
+  assertEqual(getAllStates()['test_user'], undefined, 'Voraussetzung: kein state-Eintrag');
+
+  const type = TYPES.find(t => t.key === 'wachdienst');
+  const logSaysActive = _reconcileStateFromLog('Test User', 'test_user', type);
+
+  assertEqual(logSaysActive, true, 'Log hat offenen Start');
+  assertEqual(getAllStates()['test_user'].wachdienst, true, 'state.wachdienst wurde initialisiert auf true');
+});
+
+/* ══════════════════════════════════════════════════════════════
    Auswertung
 ══════════════════════════════════════════════════════════════ */
 const out = document.getElementById('output');
