@@ -356,6 +356,12 @@ function getZFDefaultForType(type) {
 }
 let ACTIVE_EVENT = null; // wird durch Tests gesetzt/zurückgesetzt
 
+function typeNeedsZfCheck(type) {
+  if (!type) return false;
+  if (type.requiresZeitfenster) return true;
+  return !!ACTIVE_EVENT?.zeitfenster?.[type.key];
+}
+
 function getZeitfensterForType(type) {
   if (ACTIVE_EVENT?.zeitfenster?.[type.key]) return ACTIVE_EVENT.zeitfenster[type.key];
   try {
@@ -1085,14 +1091,28 @@ await test('saveLog / getLog Roundtrip bleibt verlustfrei', () => {
   resetStore();
   const original = [
     { id: 1.1, nutzer: 'Test User', typ: 'wachdienst', aktion: 'start', zeitstempel: msAgo(5000), extend: true },
-    { id: 1.2, nutzer: 'Test User', typ: 'wachdienst', aktion: 'stop',  zeitstempel: msAgo(1000), dauer_ms: 4000, auto: true },
+    { id: 1.2, nutzer: 'Test User', typ: 'wachdienst', aktion: 'stop',  zeitstempel: msAgo(1000), dauer_ms: 4000, auto: true, autoReason: 'maxDuration' },
   ];
   saveLog(original);
   const loaded = getLog();
   assertEqual(loaded.length, 2, 'Anzahl Einträge muss stimmen');
   assertEqual(loaded[0].extend, true,  'extend:true muss erhalten bleiben');
   assertEqual(loaded[1].auto,   true,  'auto:true muss erhalten bleiben');
+  assertEqual(loaded[1].autoReason, 'maxDuration', 'autoReason muss erhalten bleiben');
   assertEqual(loaded[1].dauer_ms, 4000, 'dauer_ms muss korrekt sein');
+});
+
+await test('Alt-Eintrag ohne autoReason bleibt gültig (Rückwärtskompatibilität)', () => {
+  resetStore();
+  // Auto-Stop-Eintrag aus älteren Versionen (kein autoReason-Feld)
+  const old = [
+    { id: 'legacy', nutzer: 'Test User', typ: 'wachdienst', aktion: 'stop', zeitstempel: msAgo(1000), dauer_ms: 4000, auto: true },
+  ];
+  saveLog(old);
+  const loaded = getLog();
+  assertEqual(loaded.length, 1, 'Eintrag bleibt erhalten');
+  assertEqual(loaded[0].auto, true, 'auto:true erhalten');
+  assert(loaded[0].autoReason === undefined, 'autoReason fehlt — defensive Konsumenten müssen das tolerieren');
 });
 
 await test('getLog gibt leeres Array zurück bei ungültigem JSON', () => {
@@ -3464,6 +3484,42 @@ await test('Einträge nicht in Zeitreihenfolge → trotzdem korrekt', () => {
   ];
   const r = computeHoursFromPIFs(entries);
   assertEqual(r['wachdienst'].totalMs, 2 * 3600000, 'korrekt auch bei falscher Reihenfolge');
+});
+
+/* ══════════════════════════════════════════════════════════════
+   Suite – typeNeedsZfCheck (Event-Override für Nicht-ZF-Typen)
+══════════════════════════════════════════════════════════════ */
+suite('typeNeedsZfCheck');
+
+await test('requiresZeitfenster: true → immer prüfen', () => {
+  ACTIVE_EVENT = null;
+  const t = { key: 'wachdienst', requiresZeitfenster: true };
+  assertEqual(typeNeedsZfCheck(t), true, 'requiresZeitfenster-Typ wird immer geprüft');
+});
+
+await test('ohne requiresZeitfenster und ohne Event → keine Prüfung', () => {
+  ACTIVE_EVENT = null;
+  const t = { key: 'anwesenheit' };
+  assertEqual(typeNeedsZfCheck(t), false, 'kein Override → keine Prüfung');
+});
+
+await test('ohne requiresZeitfenster, aber Event-Override für DIESEN Typ → Prüfung', () => {
+  ACTIVE_EVENT = { date: '2026-05-28', zeitfenster: { anwesenheit: { start: '08:00', end: '22:00' } } };
+  const t = { key: 'anwesenheit' };
+  assertEqual(typeNeedsZfCheck(t), true, 'Event-Override aktiviert ZF-Prüfung für Anwesenheit');
+  ACTIVE_EVENT = null;
+});
+
+await test('ohne requiresZeitfenster, Event-Override für ANDEREN Typ → keine Prüfung', () => {
+  ACTIVE_EVENT = { date: '2026-05-28', zeitfenster: { wachdienst: { start: '08:00', end: '22:00' } } };
+  const t = { key: 'anwesenheit' };
+  assertEqual(typeNeedsZfCheck(t), false, 'Override für anderen Typ aktiviert nicht');
+  ACTIVE_EVENT = null;
+});
+
+await test('null/undefined type → false (defensive)', () => {
+  assertEqual(typeNeedsZfCheck(null), false, 'null → false');
+  assertEqual(typeNeedsZfCheck(undefined), false, 'undefined → false');
 });
 
 /* ══════════════════════════════════════════════════════════════

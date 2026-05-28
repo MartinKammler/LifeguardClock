@@ -1022,9 +1022,25 @@ function removeOrphanStops(entries) {
   );
 }
 
+// ─── Auto-Stop-Reasons (Spiegel von AUTO_REASONS aus lifeguardclock.js) ─────
+// Diese Reasons werden im Editor als "Auto-Stop prüfen"-Issue gezeigt.
+// adminUserStop / adminStopAll sind bewusste Admin-Aktionen → kein Review-Issue.
+const AUTO_STOP_REVIEW_REASONS = new Set(['maxDuration', 'zeitfensterEnd', 'dayBoundary', 'shutdown']);
+const AUTO_REASON_LABELS = {
+  maxDuration:    'Max-Dauer erreicht',
+  zeitfensterEnd: 'Zeitfenster abgelaufen',
+  dayBoundary:    'Tageswechsel (04:00)',
+  shutdown:       'Gerät heruntergefahren',
+  adminUserStop:  'Per Admin ausgestempelt',
+  adminStopAll:   'Admin: Alle ausstempeln',
+};
+function autoReasonLabel(reason) {
+  return AUTO_REASON_LABELS[reason] || 'Automatisch erzeugter Stop';
+}
+
 // ─── buildValidationIssues ───────────────────────────────────────────────────
 function buildValidationIssues(enrichedEntries, typesConfig) {
-  const DAY_BOUNDARY = 4;
+  const DAY_BOUNDARY = (typeof CONFIG !== 'undefined' && CONFIG?.dayBoundaryHour) ?? 4;
   function logicalDay(isoTs) {
     const d = new Date(isoTs);
     if (d.getHours() < DAY_BOUNDARY) d.setDate(d.getDate() - 1);
@@ -1059,6 +1075,14 @@ function buildValidationIssues(enrichedEntries, typesConfig) {
             issues.push({ issueType: 'short-pair', person: e.nutzer, logType: e.typ,
               logicalDate: logicalDay(openStart.zeitstempel), mainEntry: null,
               entries: [openStart, e], pifHref: openStart.pifHref, linked: [], skipped: false });
+          }
+          // Auto-Stop-Review: stop ist auto + reviewbarer reason + noch nicht confirmed
+          // mainEntry führt openStart mit, damit Anpassen die Dauer auf Basis des Starts neu berechnen kann.
+          if (e.auto && !e.confirmed && AUTO_STOP_REVIEW_REASONS.has(e.autoReason)) {
+            issues.push({ issueType: 'auto-stop-review', person: e.nutzer, logType: e.typ,
+              logicalDate: logicalDay(e.zeitstempel), mainEntry: e, startEntry: openStart,
+              autoReason: e.autoReason,
+              entries: [e], pifHref: e.pifHref, linked: [], skipped: false });
           }
           openStart = null;
         }
@@ -1161,6 +1185,32 @@ function applyDeleteFix(issue) {
   }
 }
 
+// Auto-Stop bestätigen: setzt confirmed:true. Auto-Flag/Reason bleiben als Historie.
+function applyAutoStopConfirmFix(issue) {
+  const now = new Date().toISOString();
+  validationPifCache[issue.pifHref].entries =
+    validationPifCache[issue.pifHref].entries.map(c =>
+      String(c.id) === String(issue.mainEntry.id)
+        ? { ...c, confirmed: true, confirmedAt: now }
+        : c
+    );
+}
+
+// Auto-Stop anpassen: neue Stop-Zeit, dauer_ms neu aus Start-Eintrag (oder dem schon
+// vorhandenen dauer_ms relativ). confirmed:true + editedAt für Audit-Trail.
+function applyAutoStopAdjustFix(issue, newStopIso) {
+  const now = new Date().toISOString();
+  const startTs = issue.startEntry ? new Date(issue.startEntry.zeitstempel).getTime() : null;
+  const newStopMs = new Date(newStopIso).getTime();
+  const newDur = (startTs !== null) ? Math.max(0, newStopMs - startTs) : (issue.mainEntry.dauer_ms || 0);
+  validationPifCache[issue.pifHref].entries =
+    validationPifCache[issue.pifHref].entries.map(c =>
+      String(c.id) === String(issue.mainEntry.id)
+        ? { ...c, zeitstempel: newStopIso, dauer_ms: newDur, confirmed: true, editedAt: now }
+        : c
+    );
+}
+
 // ─── Cloud: PIF-Dateien speichern ─────────────────────────────────────────────
 async function savePifHrefs(hrefs) {
   const creds = getCloudCreds();
@@ -1196,6 +1246,7 @@ async function savePifHrefs(hrefs) {
 function issueTypeLabel(type) {
   return { 'open-start': 'Vergessen auszustempeln', 'orphan-stop': 'Stop ohne Start',
            'double-start': 'Doppelt eingestempelt', 'short-pair': 'Verdächtig kurze Dauer',
+           'auto-stop-review': 'Auto-Stop prüfen',
          }[type] || type;
 }
 
@@ -1401,6 +1452,28 @@ function renderIssueCard(issue, idx) {
       <div class="v-card-ftr">
         <button class="btn btn-sm btn-danger v-delete-first-start" data-issue-idx="${idx}">✗ ${t0} löschen</button>
         <button class="btn btn-sm btn-danger v-delete-second-start" data-issue-idx="${idx}">✗ ${t1} löschen</button>
+        <button class="btn btn-sm v-skip" data-issue-idx="${idx}">→ Überspringen</button>
+      </div>`;
+  } else if (issue.issueType === 'auto-stop-review') {
+    const stopTime  = escHtml(fmtTime(issue.mainEntry.zeitstempel));
+    const startTime = issue.startEntry ? escHtml(fmtTime(issue.startEntry.zeitstempel)) : '?';
+    const durMs     = issue.startEntry
+      ? (new Date(issue.mainEntry.zeitstempel) - new Date(issue.startEntry.zeitstempel))
+      : (issue.mainEntry.dauer_ms || 0);
+    const reasonLbl = escHtml(autoReasonLabel(issue.autoReason));
+    const defStop   = isoToLocalInput(issue.mainEntry.zeitstempel);
+    body = `<div class="v-info">
+        <strong>${reasonLbl}</strong> &mdash;
+        Start ${startTime} &rarr; Auto-Stop ${stopTime} (${escHtml(fmtMs(durMs))})
+      </div>
+      <div class="v-fix-row">
+        <span class="v-fix-label">Stop anpassen</span>
+        <input type="datetime-local" class="v-time-input" id="v-auto-stop-${idx}"
+          value="${escHtml(defStop)}" step="60">
+      </div>
+      <div class="v-card-ftr">
+        <button class="btn btn-sm btn-primary v-confirm-auto" data-issue-idx="${idx}">✓ Korrekt</button>
+        <button class="btn btn-sm v-adjust-auto" data-issue-idx="${idx}">🕐 Anpassen &amp; bestätigen</button>
         <button class="btn btn-sm v-skip" data-issue-idx="${idx}">→ Überspringen</button>
       </div>`;
   } else if (issue.issueType === 'short-pair') {
@@ -1787,7 +1860,14 @@ function renderTable(issues) {
         <td><span class="${hasIssue ? 'pair-warn' : 'pair-ok'}" title="${hasIssue ? 'Kein passendes Gegenstück' : 'Paar vollständig'}">${hasIssue ? '⚠' : '✓'}</span></td>
         <td>${e.nutzer ? escHtml(e.nutzer) : '<em style="color:var(--text-3)">—</em>'}</td>
         <td><span class="badge-typ" style="background:${ti.dim};color:${ti.main}">${escHtml(ti.label)}</span></td>
-        <td><span class="badge-aktion ${e.aktion}">${e.aktion}</span>${e.auto ? ' <span class="badge-auto" title="Automatisch erzeugter Stop">Auto</span>' : ''}</td>
+        <td><span class="badge-aktion ${e.aktion}">${e.aktion}</span>${(() => {
+          if (!e.auto) return '';
+          const reason = autoReasonLabel(e.autoReason);
+          if (e.confirmed) {
+            return ` <span class="badge-auto confirmed" title="${escHtml(reason)} – geprüft &amp; bestätigt">Auto ✓</span>`;
+          }
+          return ` <span class="badge-auto" title="${escHtml(reason)}">Auto</span>`;
+        })()}</td>
         <td class="ts-cell">${fmtDatetime(e.zeitstempel)}</td>
         <td class="dur-cell">${e.aktion==='stop' ? fmtMs(e.dauer_ms) : '—'}</td>
         <td class="act-cell">
@@ -2022,6 +2102,24 @@ document.getElementById('validation-cards').addEventListener('click', async e =>
     if (!confirm(`Start-Eintrag (${fmtTime(issue.entries[1].zeitstempel)}) von ${issue.person} löschen?`)) return;
     applyDoubleStartFix(issue, issue.entries[1].id);
     await performSave([issue.entries[1].pifHref], [issue]);
+    return;
+  }
+
+  if (e.target.closest('.v-confirm-auto')) {
+    applyAutoStopConfirmFix(issue);
+    await performSave([issue.pifHref], [issue]);
+    return;
+  }
+
+  if (e.target.closest('.v-adjust-auto')) {
+    const inp = document.getElementById(`v-auto-stop-${idx}`);
+    if (!inp?.value) { showToast('Bitte Stop-Zeit eingeben.'); return; }
+    const newStopIso = localInputToIso(inp.value);
+    if (issue.startEntry && new Date(newStopIso) <= new Date(issue.startEntry.zeitstempel)) {
+      showToast('Stop-Zeit muss nach dem Start liegen.'); return;
+    }
+    applyAutoStopAdjustFix(issue, newStopIso);
+    await performSave([issue.pifHref], [issue]);
     return;
   }
 
