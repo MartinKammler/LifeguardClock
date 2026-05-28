@@ -189,6 +189,16 @@ function setTypeActive(uid, key, val) {
   saveAllStates(all);
 }
 
+function getUserState(uid) {
+  const all   = getAllStates();
+  const saved = all[uid] || {};
+  const state = {};
+  TYPES.forEach(t => { state[t.key] = saved[t.key] ?? false; });
+  state.cooldown = {};
+  TYPES.forEach(t => { state.cooldown[t.key] = saved.cooldown?.[t.key] ?? null; });
+  return state;
+}
+
 function fmtDuration(ms) {
   const s = Math.floor(ms / 1000);
   const h = Math.floor(s / 3600);
@@ -1795,7 +1805,10 @@ await test('stoppt alle aktiven Sitzungen beim Tageswechsel', () => {
   assert(stopEntry !== undefined, 'auto-stop Eintrag im Log fehlt');
 });
 
-await test('stop-Zeitstempel ist exakt die Grenzuhrzeit (04:00:00)', () => {
+await test('stop-Zeitstempel ist 1 ms vor der Grenzuhrzeit (03:59:59.999)', () => {
+  // v1.3.17: Auto-Stop liegt 1 ms VOR der Boundary, damit er logisch zum Vortag
+  // gehört (entryLogicalDay nutzt hour < boundary). Sonst landet er beim Dashboard
+  // im Folge-Tagesbucket und entkoppelt sich vom zugehörigen Start.
   resetStore(); resetConfig(); rebuildTypes(); resetUsers();
   CONFIG.dayBoundaryHour = 4;
   const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
@@ -1807,9 +1820,10 @@ await test('stop-Zeitstempel ist exakt die Grenzuhrzeit (04:00:00)', () => {
   const stopEntry = getLog().find(e => e.aktion === 'stop' && e.auto);
   assert(stopEntry !== undefined, 'stop-Eintrag fehlt');
   const stopDate = new Date(stopEntry.zeitstempel);
-  assertEqual(stopDate.getHours(),   4, `Stop-Stunde soll 4 sein, war ${stopDate.getHours()}`);
-  assertEqual(stopDate.getMinutes(), 0, `Stop-Minute soll 0 sein`);
-  assertEqual(stopDate.getSeconds(), 0, `Stop-Sekunde soll 0 sein`);
+  assertEqual(stopDate.getHours(),         3,   `Stop-Stunde soll 3 sein (03:59:59.999), war ${stopDate.getHours()}`);
+  assertEqual(stopDate.getMinutes(),       59,  `Stop-Minute soll 59 sein`);
+  assertEqual(stopDate.getSeconds(),       59,  `Stop-Sekunde soll 59 sein`);
+  assertEqual(stopDate.getMilliseconds(),  999, `Stop-Millisekunde soll 999 sein`);
 });
 
 await test('stoppt alle Typen gleichzeitig beim Tageswechsel', () => {
