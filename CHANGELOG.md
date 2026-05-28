@@ -4,6 +4,91 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.4.0] – 2026-05-28
+
+Minor-Release. Stabilitäts- und Konsistenz-Bundle aus mehreren
+Code-Review-Befunden. Schwerpunkt: PIF-Konsistenz an Monatsgrenzen,
+Multi-Device-Robustheit ohne ETag/Locking, dynamische Labels.
+
+### Behoben
+
+- **PIF-Push verliert Tageswechsel-Auto-Stops an Monatsgrenzen**
+  (`lifeguardclock.js`, `pushUserPif`): Bisher filterte
+  `e.zeitstempel?.startsWith(month)`. Tageswechsel-Auto-Stops am 1.
+  eines Monats (z. B. `2026-06-01T03:59:59.999Z`) gehören logisch zum
+  Vormonat — wurden aber durch den Kalender-Prefix-Filter aussortiert
+  und nie in die Cloud geschrieben. Neu: Filter nach
+  `logicalMonthFromIso(zeitstempel) === month`. Neue zentrale Helper
+  `logicalDayFromIso` und `logicalMonthFromIso` (dayBoundaryHour-aware).
+- **Mutex/AutoStart-Checks ignorierten Cross-Device-Drift**
+  (`lifeguardclock.js`, `handleAction`): Bisher wurde nur der gedrückte
+  Typ mit dem Log reconciled. Mutex- und AutoStartKeys-Logik prüfte
+  weiter den lokalen `state`-Cache — wenn ein anderes Gerät einen
+  Mutex-Typ aktiviert hatte und der lokale state noch falsch war,
+  konnten parallele offene Sessions entstehen oder doppelte
+  Anwesenheits-Starts. Neu: `rebuildStateFromLog(currentUser.id)` ganz
+  oben in `handleAction` — reconciled **alle** TYPES aus dem Log.
+  `rebuildStateFromLog` optimiert mit `changed`-Check (keine
+  unnötigen Cloud-Sync-Trigger).
+- **dayBoundary-Label hardcoded „04:00"** (`lifeguardclock.js`,
+  `editor-app.js`, `autoReasonLabel`): Bei abweichendem
+  `dayBoundaryHour` wurde der Tooltip falsch angezeigt. Neu: Label
+  baut die Stunde dynamisch aus `CONFIG.dayBoundaryHour`.
+- **Hardcoded Datum 2026-05-08 im Admin-Konsolidierer**
+  (`admin-app.js`): Cutoff stammt jetzt aus `CONFIG.logStartDate`;
+  ist die Variable nicht gesetzt, gilt kein Cutoff. Verhindert
+  versehentliches Verwerfen legitimer Altdaten bei Saison-Wechsel
+  oder Reimport.
+
+### Hinzugefügt
+
+- **Editor: Cross-Month-Move bei Auto-Stop-Anpassung**
+  (`editor-app.js`): Wenn die korrigierte Stop-Zeit einen anderen
+  logischen Monat trifft als die Quell-PIF, wird der Eintrag jetzt
+  korrekt verschoben statt in der falschen PIF zu bleiben.
+  Insert-then-Tombstone-Reihenfolge: neuer Eintrag (neue ID,
+  `movedFromId` als Audit-Trail) in Ziel-PIF via
+  `_saveEntriesToCloudPif`, dann Tombstone (`deleted: true,
+  deletedAt, movedToMonth`) in Quell-PIF. Fail-fast: schlägt der
+  Insert in die Ziel-PIF fehl, bleibt der Original-Eintrag
+  unverändert.
+- **`logicalDayFromIso`/`logicalMonthFromIso` Helper**
+  (`lifeguardclock.js`, `editor-app.js`): Zentrale
+  dayBoundaryHour-aware Tag-/Monatsableitung. Spec aus
+  `docs/superpowers/specs/2026-05-22-logical-month-day-design.md`
+  umgesetzt.
+
+### Tests
+
+- **handleAction Integrationstests** (`tests/test_LifeguardClock.html`):
+  4 echte End-to-End-Tests gegen die handleAction-Funktion (statt
+  Hilfslogik-Tests):
+  - A: nach Auto-Stop blockiert manueller Stop
+  - B: Mutex erkennt aktiven Wachdienst aus Log trotz state-Drift
+  - C: AutoStart erkennt aktive Anwesenheit aus Log → kein zweiter Start
+  - D: Tageswechsel-Stop 01.06. 03:59 landet logisch im Mai-PIF;
+       Regressionstest gegen alten `startsWith`-Filter
+- **logicalMonthFromIso Suite** (6 Tests): Kalendermonat,
+  Tageswechsel am 1., exakt 04:00, 23:59, null/leer, PIF-Push-Filter-
+  Regressionstest.
+- **Test-Setup-Erweiterungen**: `handleAction`, `setTypeActive`,
+  `getUserState`, `fmtDuration`, `silentConfigCheck` (Stub).
+- **Dashboard-Tests Suite 5/6**: Nutzen jetzt paired start/stop (vorher
+  verwaiste Stops mit `dauer_ms` — seit `ac2f7a5` nicht mehr gezählt;
+  Suite 13/14 wurden damals umgestellt, 5/6 vergessen).
+- Alter Tageswechsel-Test (`stop-Zeitstempel ist exakt 04:00:00`)
+  umgeschrieben auf `03:59:59.999` (v1.3.17-Verhalten).
+
+### Service Worker
+
+- `CACHE_NAME` jetzt `lgc-shell-v1.4.0` (auto-derived).
+
+### Version
+
+- `APP_VERSION = '1.4.0'`
+
+---
+
 ## [1.3.18] – 2026-05-28
 
 ### Hinzugefügt
