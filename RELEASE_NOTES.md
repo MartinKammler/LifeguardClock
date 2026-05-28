@@ -1,93 +1,131 @@
-# Release Notes – LifeguardClock v1.3.18
+# Release Notes – LifeguardClock v1.4.0
 
-## Auto-Stop-Reasons, Editor-Review, Event-Zeitfenster für alle Typen
+## Stabilität an Monatsgrenzen, Multi-Device-Robustheit, dynamische Labels
 
 ---
+
+Minor-Release. Bündelt Stabilitäts- und Konsistenz-Verbesserungen aus
+mehreren Code-Review-Befunden. Kein neues Feature für Endnutzer — alles
+unter der Haube, aber wichtig für korrekte Auswertung bei längerem
+Betrieb und gelegentlichem Smartphone-Einsatz.
 
 ## Was neu ist
 
-### 1) Auto-Stops haben jetzt einen Grund
+### 1) PIF-Push verliert keine Tageswechsel-Auto-Stops mehr
 
-Bisher schrieb die Stempeluhr `auto: true` ohne weitere Information.
-Jetzt steht optional ein **`autoReason`** dabei. Sechs Quellen sind
-benannt:
+**Bug:** Beim Push der monatlichen PIF wurde mit
+`e.zeitstempel?.startsWith(month)` gefiltert. Tageswechsel-Auto-Stops
+am 1. eines Monats (z. B. `2026-06-01T03:59:59.999Z`, logisch noch
+Vormonat) wurden vom Kalender-Prefix-Filter aussortiert und nie in die
+Cloud geschrieben — der Stop existierte nur im lokalen Tablet-Log.
 
-| Reason | Klartext |
-|---|---|
-| `maxDuration` | Max-Dauer erreicht (2 h Wach, 6 h Sani) |
-| `zeitfensterEnd` | Zeitfenster abgelaufen |
-| `dayBoundary` | Tageswechsel (04:00) |
-| `shutdown` | Gerät heruntergefahren |
-| `adminUserStop` | Per Admin ausgestempelt |
-| `adminStopAll` | Admin: Alle ausstempeln |
+**Fix:** Filter nach logischem Monat:
+```js
+.filter(e => logicalMonthFromIso(e.zeitstempel) === month)
+```
 
-Bestehende PIFs ohne `autoReason` bleiben gültig — Konsumenten lesen
-defensiv und zeigen „Automatisch erzeugter Stop" als Fallback.
+Neue Helper `logicalDayFromIso` und `logicalMonthFromIso` sind
+dayBoundaryHour-aware und an einer zentralen Stelle definiert.
 
-### 2) Editor-Validator: „Auto-Stop prüfen"
+### 2) handleAction reconciled jetzt ALLE Typen aus dem Log
 
-Beim **„Alles prüfen"** erscheinen zusätzlich zu open-start/orphan-stop/
-double-start/short-pair auch „Auto-Stop prüfen"-Karten — aber nur für
-die vier Reasons, die echte Aufmerksamkeit verlangen: `maxDuration`,
-`zeitfensterEnd`, `dayBoundary`, `shutdown`. Admin-Stops
-(`adminUserStop`, `adminStopAll`) sind bewusste Aktionen → kein Review.
+**Bug:** `handleAction` reconciled bisher nur den gedrückten Typ aus
+dem Log. Die Mutex- und AutoStartKeys-Logik weiter unten prüfte
+weiterhin den lokalen `state`-Cache. Im Multi-Device-Setup (Smartphone
+als Backup) konnte das zu parallelen offenen Sessions führen, wenn
+das Smartphone den PIF schon gepullt aber state noch nicht
+aktualisiert hatte.
 
-Pro Karte zwei Aktionen:
+**Fix:** `rebuildStateFromLog(currentUser.id)` ganz oben in
+`handleAction`. Reconciled alle TYPES aus dem lokalen Log, bevor
+irgendwelche Checks laufen. Mutex/AutoStart treffen damit immer
+Entscheidungen auf konsistenter Basis.
 
-- **✓ Korrekt**: setzt `confirmed: true` + `confirmedAt`. Auto-Flag und
-  Reason bleiben als Historie. Beim nächsten Validate ausgefiltert.
-- **🕐 Anpassen & bestätigen**: ändert `zeitstempel`, berechnet
-  `dauer_ms` aus dem zugehörigen Start neu, setzt `confirmed: true` +
-  `editedAt`. Für die häufigen Fälle „vergessen auszustempeln" und
-  „Auto-Stop war zu spät/zu früh".
+`rebuildStateFromLog` ist optimiert: speichert nur bei tatsächlicher
+Änderung, kein unnötiger Cloud-Sync-Trigger.
 
-### 3) Auto-Badge unterscheidet confirmed
+### 3) Editor-Auto-Stop-Korrektur über Monatsgrenze hinweg
 
-In der normalen Editor-Tabelle (nicht nur im Validator) ist das
-Auto-Badge jetzt **orange** für „noch zu prüfen" und **grau mit ✓**
-für „bestätigt". Tooltip zeigt den Reason im Klartext und bei
-confirmed zusätzlich „geprüft & bestätigt".
+Wenn im Editor ein Auto-Stop angepasst wird und die neue Stop-Zeit
+einen anderen logischen Monat trifft (z. B. Tageswechsel-Auto-Stop in
+Mai-PIF wird auf 14:00 am 1. Juni korrigiert → logisch Juni), wird
+der Eintrag jetzt korrekt **verschoben**:
 
-### 4) Event-Zeitfenster für alle Typen
+1. Neuer Eintrag (neue ID, `movedFromId` als Audit-Trail) in Ziel-PIF
+   via `_saveEntriesToCloudPif` (3-way-merged).
+2. Original-Eintrag in Quell-PIF als Tombstone markieren
+   (`deleted: true, deletedAt, movedToMonth`).
 
-Im Admin (`admin.html`) kannst du beim Anlegen eines Events jetzt
-Zeitfenster für **alle** Typen setzen — nicht nur für die mit
-`requiresZeitfenster`. Beispiel-Anwendungsfall: an einem Eventtag soll
-die Anwesenheit nur 08:00–22:00 möglich sein.
+Reihenfolge **Insert-then-Tombstone**: schlägt der Insert in die
+Ziel-PIF fehl, bleibt der Original-Eintrag unverändert — kein
+Datenverlust.
 
-Die Stempeluhr respektiert das via neuer Helper-Funktion
-`typeNeedsZfCheck`: ein Typ ohne `requiresZeitfenster` wird **temporär**
-unter Zeitfenster-Pflicht gestellt, solange ein Event-Override für ihn
-aktiv ist. Außerhalb des Events verhält sich der Typ wieder
-unbeschränkt — kein Verhalten ändert sich außerhalb von Eventtagen.
+### 4) Dynamische Auto-Reason-Labels
 
-### 5) Bugfix: Hardcoded Tagesgrenze im Editor
+`autoReasonLabel('dayBoundary')` zeigte hardcoded
+„Tageswechsel (04:00)". Jetzt baut das Label die Stunde aus
+`CONFIG.dayBoundaryHour`:
 
-`buildValidationIssues` nutzte `const DAY_BOUNDARY = 4;` hardcoded. Bei
-abweichendem `dayBoundaryHour` in der Config waren Validator-Ergebnisse
-inkonsistent zu Stempeluhr, Dashboard und Admin. Jetzt aus
-`CONFIG?.dayBoundaryHour ?? 4`.
+```js
+function autoReasonLabel(reason) {
+  if (reason === 'dayBoundary') {
+    const h = CONFIG?.dayBoundaryHour ?? 4;
+    return `Tageswechsel (${String(h).padStart(2,'0')}:00)`;
+  }
+  ...
+}
+```
+
+In `lifeguardclock.js` und `editor-app.js` gleich behandelt.
+
+### 5) Konsolidierer-Cutoff aus Config
+
+Im Admin-Konsolidierer war der Cutoff hardcoded:
+```js
+if (logDay < '2026-05-08') continue;
+```
+
+Risiko: legitime Altdaten bei Saison-Wechsel oder Reimport wurden
+still ignoriert. Cutoff stammt jetzt aus `CONFIG.logStartDate`. Ist
+die Variable nicht gesetzt, gilt kein Cutoff.
 
 ---
 
-## Geänderte Dateien
+## Tests
 
-| Datei | Was |
-|---|---|
-| `lifeguardclock.js` | `AUTO_REASONS` + `autoReasonLabel`; 6 Auto-Stop-Stellen mit `autoReason`; `typeNeedsZfCheck` + 3 Call-Sites (handleAction, checkZeitfensterEnd, syncDashboard); Log-Viewer-Tooltip |
-| `editor-app.js` | `AUTO_STOP_REVIEW_REASONS` + `AUTO_REASON_LABELS` + `autoReasonLabel`; neuer Issue-Typ `auto-stop-review`; `applyAutoStopConfirmFix` + `applyAutoStopAdjustFix`; Karten-Render + 2 Click-Handler; Auto-Badge orange/grau; `DAY_BOUNDARY` aus Config |
-| `editor.html` | CSS `badge-issue-type.auto-stop-review` + `badge-auto.confirmed` |
-| `admin-app.js` | `getZfTypes()` gibt alle Typen zurück |
-| `tests/test_LifeguardClock.html` | Neue Suite `typeNeedsZfCheck` (5 Tests); `autoReason`-Roundtrip-Test + Rückwärtskompatibilitäts-Test |
+- **4 neue Integrationstests** für `handleAction` direkt (statt
+  rekonstruierter Hilfslogik): Auto-Stop blockt manuellen Stop;
+  Mutex erkennt Log-State; AutoStart erkennt Log-State;
+  Tageswechsel-Stop landet logisch im Vormonats-PIF.
+- **6 Tests** für `logicalMonthFromIso` inkl. PIF-Push-Filter-
+  Regressionstest gegen den alten `startsWith`-Bug.
+- **Dashboard-Tests Suite 5/6** auf paired start/stop umgestellt
+  (waren seit `ac2f7a5` kaputt, wurden vergessen umzustellen).
+- **Alter Tageswechsel-Test** auf v1.3.17-Verhalten angepasst
+  (Stop bei `03:59:59.999`, nicht `04:00:00`).
 
 ---
 
 ## Service Worker
 
-- `CACHE_NAME`: `lgc-shell-v1.3.18` (automatisch aus `APP_VERSION` abgeleitet)
+- `CACHE_NAME`: `lgc-shell-v1.4.0` (automatisch aus `APP_VERSION` abgeleitet)
 
 ## Migration / Update-Hinweise
 
-Keine. Alle neuen Felder (`autoReason`, `confirmed`, `confirmedAt`,
-`editedAt`) sind optional. Bestehende PIFs/Logs werden unverändert
-weiterverwendet; Konsumenten lesen defensiv.
+Keine. Alle Änderungen sind rückwärtskompatibel:
+
+- Optionale Felder (`movedFromId`, `movedToMonth`, `confirmed`,
+  `autoReason`) sind nie Pflicht.
+- Bestehende PIFs/Logs werden unverändert weiterverwendet.
+- Auto-Stops, die vor v1.4 an Monatsgrenzen verloren gingen, werden
+  dadurch nicht rückwirkend wiederhergestellt — aber neue
+  Tageswechsel landen jetzt korrekt im richtigen PIF.
+
+## Was nicht in v1.4 ist
+
+Aus dem ursprünglich für v1.4 geplanten `hotfix_130`-Branch (ETag-
+Concurrency, optimistisches Locking) wurde nichts übernommen. Das
+Setup verzichtet bewusst weiter auf ETag/Server-Locking; die
+Multi-Device-Konsistenz beruht jetzt auf state-Log-Reconciliation und
+Tombstone-Merge — robust für 1 Haupt-Tablet + gelegentliches
+Smartphone-Backup.

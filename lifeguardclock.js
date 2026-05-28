@@ -260,12 +260,16 @@ const TIME_KEYS = TYPES.filter(t => t.requiresZeitfenster).map(t => t.key);
 const AUTO_REASONS = {
   maxDuration:    'Max-Dauer erreicht',
   zeitfensterEnd: 'Zeitfenster abgelaufen',
-  dayBoundary:    'Tageswechsel (04:00)',
+  dayBoundary:    'Tageswechsel',
   shutdown:       'Gerät heruntergefahren',
   adminUserStop:  'Per Admin ausgestempelt',
   adminStopAll:   'Admin: Alle ausstempeln',
 };
 function autoReasonLabel(reason) {
+  if (reason === 'dayBoundary') {
+    const h = CONFIG?.dayBoundaryHour ?? 4;
+    return `Tageswechsel (${String(h).padStart(2, '0')}:00)`;
+  }
   return AUTO_REASONS[reason] || 'Automatisch erzeugter Stop';
 }
 
@@ -521,6 +525,18 @@ function todayISO(d = new Date()) {
 function currentHHMM() {
   const n = new Date();
   return `${pad(n.getHours())}:${pad(n.getMinutes())}`;
+}
+
+// Logischer Tag/Monat eines Zeitstempels — berücksichtigt dayBoundaryHour.
+// Stempel zwischen 00:00 und dayBoundaryHour zählen zum Vortag bzw. Vormonat.
+// Beispiel mit dayBoundaryHour=4: 01.06. 03:59 logisch = 31.05. → Monat 05.
+function logicalDayFromIso(iso) {
+  if (!iso) return null;
+  return todayISO(new Date(iso));
+}
+function logicalMonthFromIso(iso) {
+  const d = logicalDayFromIso(iso);
+  return d ? d.slice(0, 7) : null;
 }
 
 /* ── LOKALES BACKUP (nur localStorage, kein Cloud-Sync) ─────── */
@@ -1315,13 +1331,14 @@ function handleAction(key, action) {
   const messages = [];
 
   // Defense-in-Depth: Lokales Log gewinnt über state-Cache.
-  // Verhindert Doppelstart/Doppelstop wenn state und Log driften
-  // (z. B. nach Cloud-Merge, localStorage-Bereinigung, vergessenem Stempel).
+  // Reconcile ALLE Typen (nicht nur den gedrückten), damit Mutex/AutoStart-Checks
+  // weiter unten auf dem aktuellen Stand des Logs arbeiten. Wichtig im
+  // Multi-Device-Setup: wenn das Haupt-Tablet einen Mutex-Typ aktiviert hat
+  // und das Smartphone den PIF schon gepullt aber state noch nicht aktualisiert
+  // hat, würden Mutex/AutoStart sonst falsche Entscheidungen treffen.
+  rebuildStateFromLog(currentUser.id);
   const startMs       = getTypeStartMs(currentUser.name, type.logType);
   const logSaysActive = startMs !== null;
-  if (logSaysActive !== !!getUserState(currentUser.id)[key]) {
-    setTypeActive(currentUser.id, key, logSaysActive);
-  }
 
   // Start blockieren wenn bereits aktiv und nicht verlängerbar (z. B. Anwesenheit).
   // Typen mit maxDurationMs laufen in den "Verlängern"-Pfad unten.
@@ -1712,13 +1729,16 @@ function rebuildStateFromLog(userId) {
     .filter(e => !e.deleted && e.nutzer === user.name)
     .sort(compareLogEntries);
 
+  let changed = false;
   TYPES.forEach(type => {
     let lastAction = null;
     for (let i = allEntries.length - 1; i >= 0; i--) {
       if (allEntries[i].typ === type.logType) { lastAction = allEntries[i].aktion; break; }
     }
-    state[type.key] = lastAction === 'start';
+    const next = lastAction === 'start';
+    if (!!state[type.key] !== next) { state[type.key] = next; changed = true; }
   });
+  if (!changed) return;  // nichts geändert → kein saveAllStates → kein Cloud-Sync-Trigger
 
   allStates[userId] = state;
   saveAllStates(allStates);
@@ -1742,8 +1762,11 @@ async function pushUserPif(userId, month = todayISO().slice(0, 7)) {
   } catch {}
 
   const _cutoff = CONFIG.logStartDate;
+  // Filter nach LOGISCHEM Monat (dayBoundaryHour-aware): Tageswechsel-Auto-Stops
+  // am 1. eines Monats (z. B. 01.06. 03:59) gehören logisch zum Vormonat (Mai)
+  // — `startsWith(month)` würde sie fälschlich aussortieren.
   const localEntries = getLogByMonth(month)
-    .filter(e => e.nutzer === user.name && e.zeitstempel?.startsWith(month))
+    .filter(e => e.nutzer === user.name && logicalMonthFromIso(e.zeitstempel) === month)
     .filter(e => !_cutoff || !e.zeitstempel || e.zeitstempel >= _cutoff);
 
   // Cloud-Einträge als Basis; lokale Nicht-Auto-Einträge ergänzen die noch nicht in Cloud sind

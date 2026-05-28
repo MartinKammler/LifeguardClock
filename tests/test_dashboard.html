@@ -393,21 +393,29 @@ const sumDB = buildDB([{
 eq('Zwei Start/Stop-Paare werden summiert (1h + 2h = 3h)', H3,
    sumDB.by['2026-03-02']['Anna']['wachstunde_ehrenamtlich']);
 
-// Tage werden sortiert
+// Helper: erzeugt start+stop-Paar an Tag d mit dauer = ms (default 1h)
+function _pair(day, nutzer, typ, ms = H1, idBase = 1) {
+  return [
+    { aktion:'start', nutzer, typ, zeitstempel:`${day}T10:00:00.000Z`, id: idBase },
+    { aktion:'stop',  nutzer, typ, zeitstempel:`${day}T${String(10 + Math.floor(ms/3600000)).padStart(2,'0')}:00:00.000Z`, dauer_ms: ms, id: idBase + 0.5 },
+  ];
+}
+
+// Tage werden sortiert (paired start/stop — verwaiste Stops werden seit ac2f7a5 nicht mehr gezählt)
 const unsortedDB = buildDB([
-  { day: '2026-03-10', log: [{ aktion:'stop', nutzer:'X', typ:'anwesenheit', dauer_ms:H1, id:1 }] },
-  { day: '2026-03-01', log: [{ aktion:'stop', nutzer:'X', typ:'anwesenheit', dauer_ms:H1, id:2 }] },
-  { day: '2026-03-05', log: [{ aktion:'stop', nutzer:'X', typ:'anwesenheit', dauer_ms:H1, id:3 }] },
+  { day: '2026-03-10', log: _pair('2026-03-10', 'X', 'anwesenheit', H1, 1) },
+  { day: '2026-03-01', log: _pair('2026-03-01', 'X', 'anwesenheit', H1, 2) },
+  { day: '2026-03-05', log: _pair('2026-03-05', 'X', 'anwesenheit', H1, 3) },
 ]);
 eq('Tage alphabetisch/chronologisch sortiert', ['2026-03-01','2026-03-05','2026-03-10'], unsortedDB.days);
 
-// Personen alphabetisch sortiert
+// Personen alphabetisch sortiert (paired start/stop)
 const personsDB = buildDB([{
   day: '2026-03-01',
   log: [
-    { aktion:'stop', nutzer:'Zara',    typ:'anwesenheit', dauer_ms:H1, id:1 },
-    { aktion:'stop', nutzer:'Amelie',  typ:'anwesenheit', dauer_ms:H1, id:2 },
-    { aktion:'stop', nutzer:'Martin',  typ:'anwesenheit', dauer_ms:H1, id:3 },
+    ..._pair('2026-03-01', 'Zara',   'anwesenheit', H1, 1),
+    ..._pair('2026-03-01', 'Amelie', 'anwesenheit', H1, 3),
+    ..._pair('2026-03-01', 'Martin', 'anwesenheit', H1, 5),
   ]
 }]);
 eq('Personen alphabetisch sortiert', ['Amelie','Martin','Zara'], personsDB.persons);
@@ -428,10 +436,10 @@ eq('stop ohne dauer_ms: Dauer aus Zeitstempeln berechnet (1h)', H1, noDurDB.by['
 suite('Suite 6 – buildDB: Wochenzuordnung');
 
 const weekTestDB = buildDB([
-  { day:'2026-01-10', log:[{ aktion:'stop', nutzer:'A', typ:'anwesenheit', dauer_ms:H1, id:1 }] },
-  { day:'2026-01-11', log:[{ aktion:'stop', nutzer:'A', typ:'anwesenheit', dauer_ms:H1, id:2 }] },
-  { day:'2026-01-17', log:[{ aktion:'stop', nutzer:'A', typ:'anwesenheit', dauer_ms:H1, id:3 }] },
-  { day:'2026-01-24', log:[{ aktion:'stop', nutzer:'A', typ:'anwesenheit', dauer_ms:H1, id:4 }] },
+  { day:'2026-01-10', log:_pair('2026-01-10', 'A', 'anwesenheit', H1, 1) },
+  { day:'2026-01-11', log:_pair('2026-01-11', 'A', 'anwesenheit', H1, 3) },
+  { day:'2026-01-17', log:_pair('2026-01-17', 'A', 'anwesenheit', H1, 5) },
+  { day:'2026-01-24', log:_pair('2026-01-24', 'A', 'anwesenheit', H1, 7) },
 ]);
 eq('3 verschiedene Wochen erkannt', 3, weekTestDB.weeks.length);
 eq('KW02 enthält Jan 10 und Jan 11', ['2026-01-10','2026-01-11'], weekTestDB.weekMap['2026-W02']);

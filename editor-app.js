@@ -142,6 +142,18 @@ function sameEntryId(a, b) { return String(a) === String(b); }
 // ─── PIF / Monats-Helpers ─────────────────────────────────────────────────────
 function monthFromIso(iso) { return iso ? String(iso).slice(0, 7) : ''; }
 
+// Logischer Monat (dayBoundaryHour-aware) — Spiegel von lifeguardclock.js.
+// Stempel zwischen 00:00 und dayBoundaryHour zählen zum Vortag bzw. Vormonat.
+function logicalMonthFromIso(iso) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (isNaN(d)) return null;
+  const boundary = (typeof CONFIG !== 'undefined' && CONFIG?.dayBoundaryHour) ?? 4;
+  if (d.getHours() < boundary) d.setDate(d.getDate() - 1);
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}`;
+}
+
 // Extrahiert YYYY-MM aus einem PIF-Dateinamen oder -Pfad (lgc_pif_<id>_YYYY-MM.json)
 function pifMonthFromKey(key) {
   const m = String(key).match(/lgc_pif_.+_(\d{4}-\d{2})\.json$/);
@@ -1029,12 +1041,16 @@ const AUTO_STOP_REVIEW_REASONS = new Set(['maxDuration', 'zeitfensterEnd', 'dayB
 const AUTO_REASON_LABELS = {
   maxDuration:    'Max-Dauer erreicht',
   zeitfensterEnd: 'Zeitfenster abgelaufen',
-  dayBoundary:    'Tageswechsel (04:00)',
+  dayBoundary:    'Tageswechsel',
   shutdown:       'Gerät heruntergefahren',
   adminUserStop:  'Per Admin ausgestempelt',
   adminStopAll:   'Admin: Alle ausstempeln',
 };
 function autoReasonLabel(reason) {
+  if (reason === 'dayBoundary') {
+    const h = (typeof CONFIG !== 'undefined' && CONFIG?.dayBoundaryHour) ?? 4;
+    return `Tageswechsel (${String(h).padStart(2, '0')}:00)`;
+  }
   return AUTO_REASON_LABELS[reason] || 'Automatisch erzeugter Stop';
 }
 
@@ -1209,6 +1225,49 @@ function applyAutoStopAdjustFix(issue, newStopIso) {
         ? { ...c, zeitstempel: newStopIso, dauer_ms: newDur, confirmed: true, editedAt: now }
         : c
     );
+}
+
+// Auto-Stop verschieben in einen anderen Monats-PIF (z. B. wenn die Korrektur
+// einen anderen logischen Monat trifft). Insert-then-Tombstone-Reihenfolge:
+// 1) neuer Eintrag (neue ID) in Ziel-PIF — fail-fast, kein Datenverlust wenn Ziel down.
+// 2) Original-Eintrag in Quell-PIF als Tombstone markieren + speichern.
+async function applyAutoStopAdjustFixCrossMonth(issue, newStopIso, newMonth) {
+  const creds = getCloudCreds();
+  if (!creds) throw new Error('Keine Cloud-Zugangsdaten');
+  const userId = pifUserIdFromKey(issue.pifHref);
+  if (!userId) throw new Error('UserId aus PIF-Pfad nicht ermittelbar');
+
+  const now = new Date().toISOString();
+  const startTs = issue.startEntry ? new Date(issue.startEntry.zeitstempel).getTime() : null;
+  const newStopMs = new Date(newStopIso).getTime();
+  const newDur = (startTs !== null) ? Math.max(0, newStopMs - startTs) : (issue.mainEntry.dauer_ms || 0);
+
+  // Neuer Eintrag mit NEUER ID — keine ID-Kollision mit dem Tombstone in der Quell-PIF.
+  // auto/autoReason bleiben als Historie erhalten; confirmed+editedAt markieren die Bearbeitung.
+  const newEntry = {
+    id: genId(),
+    nutzer: issue.mainEntry.nutzer,
+    typ:    issue.mainEntry.typ,
+    aktion: 'stop',
+    zeitstempel: newStopIso,
+    dauer_ms: newDur,
+    auto: !!issue.mainEntry.auto,
+    autoReason: issue.mainEntry.autoReason,
+    confirmed: true,
+    editedAt: now,
+    movedFromId: String(issue.mainEntry.id),  // Audit-Trail
+  };
+  // 1) Insert in Ziel-PIF (eigene 3-way-merge-Logik in _saveEntriesToCloudPif)
+  await _saveEntriesToCloudPif(userId, newMonth, [newEntry], creds);
+
+  // 2) Tombstone in Quell-PIF setzen und speichern.
+  validationPifCache[issue.pifHref].entries =
+    validationPifCache[issue.pifHref].entries.map(c =>
+      String(c.id) === String(issue.mainEntry.id)
+        ? { ...c, deleted: true, deletedAt: now, movedToMonth: newMonth }
+        : c
+    );
+  await savePifHrefs([issue.pifHref]);
 }
 
 // ─── Cloud: PIF-Dateien speichern ─────────────────────────────────────────────
@@ -2117,6 +2176,24 @@ document.getElementById('validation-cards').addEventListener('click', async e =>
     const newStopIso = localInputToIso(inp.value);
     if (issue.startEntry && new Date(newStopIso) <= new Date(issue.startEntry.zeitstempel)) {
       showToast('Stop-Zeit muss nach dem Start liegen.'); return;
+    }
+    // Cross-Month-Check: wenn der neue logische Monat von der Quell-PIF abweicht,
+    // verschieben statt in-place editieren.
+    const currentMonth = pifMonthFromKey(issue.pifHref);
+    const newMonth     = logicalMonthFromIso(newStopIso);
+    if (currentMonth && newMonth && currentMonth !== newMonth) {
+      _validationSaving = true;
+      try {
+        await applyAutoStopAdjustFixCrossMonth(issue, newStopIso, newMonth);
+        validationIssues = validationIssues.filter(i => i !== issue);
+        renderValidationPanel();
+        showToast(`Eintrag in ${newMonth}-PIF verschoben (Tombstone in ${currentMonth}).`);
+      } catch (err) {
+        showToast('Fehler beim Verschieben: ' + err.message);
+      } finally {
+        _validationSaving = false;
+      }
+      return;
     }
     applyAutoStopAdjustFix(issue, newStopIso);
     await performSave([issue.pifHref], [issue]);

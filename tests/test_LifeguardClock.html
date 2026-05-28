@@ -166,17 +166,156 @@ function rebuildStateFromLog(userId) {
   const state     = allStates[userId] || {};
   if (!state.cooldown) state.cooldown = {};
   const allEntries = [...getPrevLog(), ...getLog()]
-    .filter(e => e.nutzer === user.name)
+    .filter(e => !e.deleted && e.nutzer === user.name)
     .sort(compareLogEntries);
+  let changed = false;
   TYPES.forEach(type => {
     let lastAction = null;
     for (let i = allEntries.length - 1; i >= 0; i--) {
       if (allEntries[i].typ === type.logType) { lastAction = allEntries[i].aktion; break; }
     }
-    state[type.key] = lastAction === 'start';
+    const next = lastAction === 'start';
+    if (!!state[type.key] !== next) { state[type.key] = next; changed = true; }
   });
+  if (!changed) return;
   allStates[userId] = state;
   saveAllStates(allStates);
+}
+
+function setTypeActive(uid, key, val) {
+  const all = getAllStates();
+  if (!all[uid]) { all[uid] = { cooldown: {} }; TYPES.forEach(t => { all[uid][t.key] = false; }); }
+  all[uid][key] = val;
+  saveAllStates(all);
+}
+
+function getUserState(uid) {
+  const all   = getAllStates();
+  const saved = all[uid] || {};
+  const state = {};
+  TYPES.forEach(t => { state[t.key] = saved[t.key] ?? false; });
+  state.cooldown = {};
+  TYPES.forEach(t => { state.cooldown[t.key] = saved.cooldown?.[t.key] ?? null; });
+  return state;
+}
+
+function fmtDuration(ms) {
+  const s = Math.floor(ms / 1000);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  if (h > 0) return `${h}h ${pad(m)}min`;
+  if (m > 0) return `${m}min ${pad(sec)}s`;
+  return `${sec}s`;
+}
+
+// silentConfigCheck als Stub — wird von checkDayBoundary aufgerufen, in Tests irrelevant
+async function silentConfigCheck() {}
+
+// handleAction 1:1 aus lifeguardclock.js — testet die echte Logik
+function handleAction(key, action) {
+  if (!currentUser) return;
+  const type = TYPES.find(t => t.key === key);
+  if (!type) return;
+
+  const now      = new Date();
+  const messages = [];
+
+  rebuildStateFromLog(currentUser.id);
+  const startMs       = getTypeStartMs(currentUser.name, type.logType);
+  const logSaysActive = startMs !== null;
+
+  if (action === 'start' && logSaysActive && !type.maxDurationMs) {
+    const since = new Date(startMs).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    showToast(`${type.label}: bereits aktiv seit ${since}`);
+    syncDashboard();
+    return;
+  }
+  if (action === 'stop' && !logSaysActive) {
+    showToast(`${type.label}: nicht aktiv`);
+    syncDashboard();
+    return;
+  }
+
+  if (action === 'start' && type.maxDurationMs) {
+    const state = getUserState(currentUser.id);
+    if (state[key]) {
+      const durMs = calcDurationMs(currentUser.name, type.logType);
+      addEntry({ nutzer: currentUser.name, typ: type.logType, aktion: 'stop',  zeitstempel: now.toISOString(), dauer_ms: durMs, extend: true });
+      addEntry({ nutzer: currentUser.name, typ: type.logType, aktion: 'start', zeitstempel: now.toISOString(), extend: true });
+      const allStates = getAllStates();
+      if (allStates[currentUser.id]) {
+        if (!allStates[currentUser.id].cooldown) allStates[currentUser.id].cooldown = {};
+        allStates[currentUser.id].cooldown[key] = null;
+        saveAllStates(allStates);
+      }
+      syncDashboard();
+      const hours = Math.round(type.maxDurationMs / 3600000);
+      showToast(`${type.label}: Timer verlängert – neue ${hours}h`);
+      return;
+    }
+  }
+
+  if (action === 'start') {
+    const state         = getUserState(currentUser.id);
+    const cooldownUntil = state.cooldown?.[key];
+    if (cooldownUntil && new Date(cooldownUntil) > now) {
+      const remMs = new Date(cooldownUntil) - now;
+      showToast(`${type.label}: Pflichtpause – noch ${fmtDuration(remMs)}`);
+      return;
+    }
+  }
+
+  if (action === 'start' && type.mutexKeys?.length) {
+    const state = getUserState(currentUser.id);
+    type.mutexKeys.forEach(otherKey => {
+      if (!state[otherKey]) return;
+      const otherType  = TYPES.find(t => t.key === otherKey);
+      if (!otherType) return;
+      const otherDurMs = calcDurationMs(currentUser.name, otherType.logType);
+      addEntry({ nutzer: currentUser.name, typ: otherType.logType, aktion: 'stop', zeitstempel: now.toISOString(), dauer_ms: otherDurMs });
+      setTypeActive(currentUser.id, otherKey, false);
+      messages.push(`${otherType.label} beendet`);
+    });
+  }
+
+  if (action === 'stop') {
+    const state = getUserState(currentUser.id);
+    TYPES.forEach(t => {
+      if (t.key === key || !state[t.key]) return;
+      if (!t.autoStartKeys?.includes(key)) return;
+      const durMs = calcDurationMs(currentUser.name, t.logType);
+      addEntry({ nutzer: currentUser.name, typ: t.logType, aktion: 'stop', zeitstempel: now.toISOString(), dauer_ms: durMs });
+      setTypeActive(currentUser.id, t.key, false);
+      messages.push(`${t.label} beendet`);
+    });
+  }
+
+  if (action === 'start' && type.autoStartKeys?.length) {
+    const state = getUserState(currentUser.id);
+    type.autoStartKeys.forEach(autoKey => {
+      if (state[autoKey]) return;
+      const autoType = TYPES.find(t => t.key === autoKey);
+      if (!autoType) return;
+      addEntry({ nutzer: currentUser.name, typ: autoType.logType, aktion: 'start', zeitstempel: now.toISOString() });
+      setTypeActive(currentUser.id, autoKey, true);
+      messages.push(`${autoType.label} automatisch gestartet`);
+    });
+  }
+
+  const durMs = action === 'stop' ? calcDurationMs(currentUser.name, type.logType) : 0;
+  addEntry({ nutzer: currentUser.name, typ: type.logType, aktion: action, zeitstempel: now.toISOString(), ...(durMs ? { dauer_ms: durMs } : {}) });
+  setTypeActive(currentUser.id, key, action === 'start');
+
+  if (action === 'start') {
+    const allStates = getAllStates();
+    if (allStates[currentUser.id]) {
+      if (!allStates[currentUser.id].cooldown) allStates[currentUser.id].cooldown = {};
+      allStates[currentUser.id].cooldown[key] = null;
+      saveAllStates(allStates);
+    }
+  }
+  syncDashboard();
 }
 
 /* ── Background PIF Sync (1:1 aus lifeguardclock.js) ───────── */
@@ -291,6 +430,16 @@ function getDeviceId() {
   }
   return id;
 }
+// Logischer Tag/Monat — Spiegel der Helper aus lifeguardclock.js
+function logicalDayFromIso(iso) {
+  if (!iso) return null;
+  return todayISO(new Date(iso));
+}
+function logicalMonthFromIso(iso) {
+  const d = logicalDayFromIso(iso);
+  return d ? d.slice(0, 7) : null;
+}
+
 function currentHHMM() {
   const n = new Date();
   return `${pad(n.getHours())}:${pad(n.getMinutes())}`;
@@ -1480,9 +1629,11 @@ function checkDayBoundary(now = new Date()) {
   const currentDay = todayISO(now);
   if (currentDay === _lastKnownDay) return;
   _lastKnownDay = currentDay;
+  // v1.3.17: 1 ms vor der Tagesgrenze → Auto-Stop gehört logisch zum Vortag
   const boundary   = CONFIG.dayBoundaryHour ?? 4;
   const boundaryTs = new Date(now);
   boundaryTs.setHours(boundary, 0, 0, 0);
+  boundaryTs.setMilliseconds(boundaryTs.getMilliseconds() - 1);
   const stopTs    = boundaryTs.toISOString();
   const allStates = getAllStates();
   let changed     = false;
@@ -1495,7 +1646,7 @@ function checkDayBoundary(now = new Date()) {
       if (!startLogKey) { state[type.key] = false; changed = true; return; }
       const durMs = calcDurationMs(user.name, type.logType, stopTs);
       addEntry(
-        { nutzer: user.name, typ: type.logType, aktion: 'stop', zeitstempel: stopTs, auto: true, dauer_ms: durMs },
+        { nutzer: user.name, typ: type.logType, aktion: 'stop', zeitstempel: stopTs, auto: true, autoReason: 'dayBoundary', dauer_ms: durMs },
         { targetLogKey: startLogKey }
       );
       state[type.key] = false;
@@ -1654,7 +1805,10 @@ await test('stoppt alle aktiven Sitzungen beim Tageswechsel', () => {
   assert(stopEntry !== undefined, 'auto-stop Eintrag im Log fehlt');
 });
 
-await test('stop-Zeitstempel ist exakt die Grenzuhrzeit (04:00:00)', () => {
+await test('stop-Zeitstempel ist 1 ms vor der Grenzuhrzeit (03:59:59.999)', () => {
+  // v1.3.17: Auto-Stop liegt 1 ms VOR der Boundary, damit er logisch zum Vortag
+  // gehört (entryLogicalDay nutzt hour < boundary). Sonst landet er beim Dashboard
+  // im Folge-Tagesbucket und entkoppelt sich vom zugehörigen Start.
   resetStore(); resetConfig(); rebuildTypes(); resetUsers();
   CONFIG.dayBoundaryHour = 4;
   const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
@@ -1666,9 +1820,10 @@ await test('stop-Zeitstempel ist exakt die Grenzuhrzeit (04:00:00)', () => {
   const stopEntry = getLog().find(e => e.aktion === 'stop' && e.auto);
   assert(stopEntry !== undefined, 'stop-Eintrag fehlt');
   const stopDate = new Date(stopEntry.zeitstempel);
-  assertEqual(stopDate.getHours(),   4, `Stop-Stunde soll 4 sein, war ${stopDate.getHours()}`);
-  assertEqual(stopDate.getMinutes(), 0, `Stop-Minute soll 0 sein`);
-  assertEqual(stopDate.getSeconds(), 0, `Stop-Sekunde soll 0 sein`);
+  assertEqual(stopDate.getHours(),         3,   `Stop-Stunde soll 3 sein (03:59:59.999), war ${stopDate.getHours()}`);
+  assertEqual(stopDate.getMinutes(),       59,  `Stop-Minute soll 59 sein`);
+  assertEqual(stopDate.getSeconds(),       59,  `Stop-Sekunde soll 59 sein`);
+  assertEqual(stopDate.getMilliseconds(),  999, `Stop-Millisekunde soll 999 sein`);
 });
 
 await test('stoppt alle Typen gleichzeitig beim Tageswechsel', () => {
@@ -3593,6 +3748,161 @@ await test('Fall D: offener Start ohne State-Eintrag (frisches Gerät nach PIF-M
 
   assertEqual(logSaysActive, true, 'Log hat offenen Start');
   assertEqual(getAllStates()['test_user'].wachdienst, true, 'state.wachdienst wurde initialisiert auf true');
+});
+
+/* ══════════════════════════════════════════════════════════════
+   Suite – logicalMonthFromIso (dayBoundaryHour-aware)
+══════════════════════════════════════════════════════════════ */
+suite('logicalMonthFromIso');
+
+await test('Stempel mittags → Kalendermonat', () => {
+  // 15.05.2026, 14:00 lokal — eindeutig im Mai (Stunde > dayBoundaryHour=4)
+  const local = new Date(2026, 4, 15, 14, 0, 0);
+  assertEqual(logicalMonthFromIso(local.toISOString()), '2026-05', 'mittags → Mai');
+});
+
+await test('Tageswechsel-Auto-Stop am 1. eines Monats gehört zum Vormonat', () => {
+  // 01.06.2026, 03:59:59.999 lokal — Stunde < dayBoundaryHour=4 → logisch 31.05
+  const local = new Date(2026, 5, 1, 3, 59, 59, 999);
+  assertEqual(logicalMonthFromIso(local.toISOString()), '2026-05', '01.06. 03:59 → Mai');
+});
+
+await test('Stempel exakt 04:00 am 1. eines Monats gehört zum neuen Monat', () => {
+  const local = new Date(2026, 5, 1, 4, 0, 0);
+  assertEqual(logicalMonthFromIso(local.toISOString()), '2026-06', '01.06. 04:00 → Juni');
+});
+
+await test('Stempel 23:59 am letzten Tag gehört zum gleichen Monat', () => {
+  const local = new Date(2026, 4, 31, 23, 59, 0);
+  assertEqual(logicalMonthFromIso(local.toISOString()), '2026-05', '31.05. 23:59 → Mai');
+});
+
+await test('null/leer → null', () => {
+  assertEqual(logicalMonthFromIso(null), null, 'null → null');
+  assertEqual(logicalMonthFromIso(''),   null, 'leer → null');
+});
+
+await test('PIF-Push-Filter: Start abends + Tageswechsel-Auto-Stop am 1. → beide im Vormonat-PIF', () => {
+  // Realistisches Szenario: 31.05. abends Start, 01.06. 03:59:59.999 Auto-Stop.
+  // Beide Einträge gehören in das Mai-PIF.
+  const startIso = new Date(2026, 4, 31, 22, 0, 0).toISOString();          // 31.05. 22:00
+  const stopIso  = new Date(2026, 5, 1, 3, 59, 59, 999).toISOString();     // 01.06. 03:59:59.999
+  const month = '2026-05';
+  const log = [
+    { nutzer: 'Test User', typ: 'wachdienst', aktion: 'start', zeitstempel: startIso },
+    { nutzer: 'Test User', typ: 'wachdienst', aktion: 'stop',  zeitstempel: stopIso, auto: true, autoReason: 'dayBoundary', dauer_ms: 21599999 },
+  ];
+  // Alter Filter (Bug): startsWith(month)
+  const oldFiltered = log.filter(e => e.zeitstempel?.startsWith(month));
+  assertEqual(oldFiltered.length, 1, 'Alter Filter verliert den Stop');
+  // Neuer Filter: logischer Monat
+  const newFiltered = log.filter(e => logicalMonthFromIso(e.zeitstempel) === month);
+  assertEqual(newFiltered.length, 2, 'Neuer Filter erfasst Start UND Tageswechsel-Stop');
+});
+
+/* ══════════════════════════════════════════════════════════════
+   Suite – handleAction Integrationstests
+══════════════════════════════════════════════════════════════ */
+suite('handleAction (echte Integrationstests)');
+
+function _setupUser(name = 'Test User', id = 'test_user') {
+  resetStore();
+  USERS.length = 0;
+  USERS.push({ id, name });
+  localStorage.setItem('lgc_users', JSON.stringify(USERS));
+  currentUser = USERS[0];
+  _lastToast = null;
+  resetPifPushCalls();
+  return USERS[0];
+}
+
+// Test A: Auto-Stop, danach Stop drücken → kein zweiter Stop, Toast, state bleibt false
+await test('A: nach Auto-Stop blockiert handleAction(stop) den manuellen Stop', () => {
+  const u = _setupUser();
+  // Sanitätsdienst: Start vor 7h, Auto-Stop nach 6h
+  const startTs = msAgo(7 * 3600 * 1000);
+  const stopTs  = msAgo(1 * 3600 * 1000);
+  pushLog({ nutzer: u.name, typ: 'sanitaetsdienst', aktion: 'start', zeitstempel: startTs });
+  pushLog({ nutzer: u.name, typ: 'sanitaetsdienst', aktion: 'stop',  zeitstempel: stopTs, dauer_ms: 6 * 3600 * 1000, auto: true, autoReason: 'maxDuration' });
+  setTypeActive(u.id, 'sanitaet', false);  // Auto-Stop hat state schon false gesetzt
+
+  const stopsBefore = getLog().filter(e => e.typ === 'sanitaetsdienst' && e.aktion === 'stop').length;
+  handleAction('sanitaet', 'stop');
+  const stopsAfter = getLog().filter(e => e.typ === 'sanitaetsdienst' && e.aktion === 'stop').length;
+
+  assertEqual(stopsAfter, stopsBefore, 'kein zweiter Stop-Eintrag');
+  assert(_lastToast && _lastToast.includes('nicht aktiv'), 'Toast "nicht aktiv" erwartet');
+  assertEqual(getAllStates()[u.id].sanitaet, false, 'state bleibt false');
+});
+
+// Test B: Mutex-Typ aktiv im Log, state aber false → Mutex beendet ihn trotzdem
+await test('B: Mutex erkennt aktiven Wachdienst aus Log obwohl state.wachdienst=false', () => {
+  const u = _setupUser();
+  // Wachdienst im Log aktiv (z.B. von anderem Gerät via PIF gemerged)
+  pushLog({ nutzer: u.name, typ: 'wachdienst', aktion: 'start', zeitstempel: msAgo(30 * 60 * 1000) });
+  // Aber state ist falsch
+  setTypeActive(u.id, 'wachdienst', false);
+  setTypeActive(u.id, 'sanitaet', false);
+
+  handleAction('sanitaet', 'start');
+
+  const log = getLog();
+  const wachStops = log.filter(e => e.typ === 'wachdienst' && e.aktion === 'stop');
+  const saniStarts = log.filter(e => e.typ === 'sanitaetsdienst' && e.aktion === 'start');
+  assertEqual(wachStops.length, 1, 'Wachdienst wurde durch Mutex beendet');
+  assertEqual(saniStarts.length, 1, 'Sanitätsdienst hat exakt 1 Start');
+  assertEqual(getAllStates()[u.id].wachdienst, false, 'state.wachdienst korrekt false');
+  assertEqual(getAllStates()[u.id].sanitaet,   true,  'state.sanitaet korrekt true');
+});
+
+// Test C: AutoStart-Logik bei aktiver Anwesenheit im Log aber state.anwesenheit=false
+await test('C: AutoStart erkennt aktive Anwesenheit aus Log → kein zweiter Start', () => {
+  const u = _setupUser();
+  // Anwesenheit im Log aktiv, state aber falsch
+  pushLog({ nutzer: u.name, typ: 'anwesenheit', aktion: 'start', zeitstempel: msAgo(60 * 60 * 1000) });
+  setTypeActive(u.id, 'anwesenheit', false);
+
+  handleAction('wachdienst', 'start');
+
+  const log = getLog();
+  const anwStarts = log.filter(e => e.typ === 'anwesenheit' && e.aktion === 'start');
+  assertEqual(anwStarts.length, 1, 'kein zweiter Anwesenheits-Start');
+  assertEqual(getAllStates()[u.id].anwesenheit, true, 'state.anwesenheit korrekt true (reconciled)');
+  assertEqual(getAllStates()[u.id].wachdienst,  true, 'state.wachdienst korrekt true');
+});
+
+// Test D: Tageswechsel am Monatswechsel → Stop landet im Vormonats-PIF
+await test('D: Tageswechsel-Auto-Stop 01.06. 03:59 landet logisch im Mai (PIF-Filter)', () => {
+  const u = _setupUser();
+  // Start: 31.05.2026 22:00 lokal
+  const startLocal = new Date(2026, 4, 31, 22, 0, 0);
+  const startTs = startLocal.toISOString();
+  pushLog({ nutzer: u.name, typ: 'wachdienst', aktion: 'start', zeitstempel: startTs });
+  setTypeActive(u.id, 'wachdienst', true);
+
+  // Tageswechsel-Trigger am 01.06.2026 04:00:30 lokal (kurz nach Boundary)
+  const tickAt = new Date(2026, 5, 1, 4, 0, 30);
+  _lastKnownDay = todayISO(startLocal);  // initial Stand: 31.05.
+  checkDayBoundary(tickAt);
+
+  const log = getLog();
+  const stop = log.find(e => e.typ === 'wachdienst' && e.aktion === 'stop' && e.auto);
+  assert(stop !== undefined, 'Auto-Stop muss geschrieben werden');
+
+  // Stop-Zeitstempel: 03:59:59.999 → logisch noch Mai
+  const stopHour = new Date(stop.zeitstempel).getHours();
+  assertEqual(stopHour, 3, 'Stop-Stunde 3 (= 03:59:59.999, vor Boundary)');
+  assertEqual(logicalMonthFromIso(stop.zeitstempel), '2026-05',
+    'logicalMonthFromIso: Tageswechsel-Stop gehört in den Mai-PIF');
+  assertEqual(logicalMonthFromIso(startTs), '2026-05',
+    'Start gehört auch in den Mai-PIF');
+
+  // Beweis: Filter mit logischem Monat erfasst beide; alter Filter (startsWith) nur den Start
+  const localEntries = getLog().filter(e => e.nutzer === u.name);
+  const newFilter = localEntries.filter(e => logicalMonthFromIso(e.zeitstempel) === '2026-05');
+  const oldFilter = localEntries.filter(e => e.zeitstempel?.startsWith('2026-05'));
+  assertEqual(newFilter.length, 2, 'Neuer Filter: Start + Stop im Mai-PIF');
+  assertEqual(oldFilter.length, 1, 'Alter Filter (Regression): nur Start, Stop fehlt');
 });
 
 /* ══════════════════════════════════════════════════════════════
