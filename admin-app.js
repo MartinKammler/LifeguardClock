@@ -1606,7 +1606,9 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
           }
           const logDay = _entryLogicalDay(entry.zeitstempel);
           if (!logDay) continue;
-          if (logDay < '2026-05-08') continue;  // vor erstem realem Stempeltag ignorieren
+          // Cutoff aus Config (statt hardcoded 2026-05-08). Nicht gesetzt → kein Cutoff.
+          const _cutoff = (typeof CONFIG !== 'undefined' && CONFIG?.logStartDate) || null;
+          if (_cutoff && logDay < _cutoff) continue;
           const month = logDay.slice(0, 7);
           const grpKey = `${u.id}_${month}`;
           if (!grouped[grpKey]) grouped[grpKey] = { userId: u.id, userName: u.name, month, entries: new Map(), autoEntries: new Map() };

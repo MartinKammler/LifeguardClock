@@ -291,6 +291,16 @@ function getDeviceId() {
   }
   return id;
 }
+// Logischer Tag/Monat — Spiegel der Helper aus lifeguardclock.js
+function logicalDayFromIso(iso) {
+  if (!iso) return null;
+  return todayISO(new Date(iso));
+}
+function logicalMonthFromIso(iso) {
+  const d = logicalDayFromIso(iso);
+  return d ? d.slice(0, 7) : null;
+}
+
 function currentHHMM() {
   const n = new Date();
   return `${pad(n.getHours())}:${pad(n.getMinutes())}`;
@@ -3593,6 +3603,56 @@ await test('Fall D: offener Start ohne State-Eintrag (frisches Gerät nach PIF-M
 
   assertEqual(logSaysActive, true, 'Log hat offenen Start');
   assertEqual(getAllStates()['test_user'].wachdienst, true, 'state.wachdienst wurde initialisiert auf true');
+});
+
+/* ══════════════════════════════════════════════════════════════
+   Suite – logicalMonthFromIso (dayBoundaryHour-aware)
+══════════════════════════════════════════════════════════════ */
+suite('logicalMonthFromIso');
+
+await test('Stempel mittags → Kalendermonat', () => {
+  // 15.05.2026, 14:00 lokal — eindeutig im Mai (Stunde > dayBoundaryHour=4)
+  const local = new Date(2026, 4, 15, 14, 0, 0);
+  assertEqual(logicalMonthFromIso(local.toISOString()), '2026-05', 'mittags → Mai');
+});
+
+await test('Tageswechsel-Auto-Stop am 1. eines Monats gehört zum Vormonat', () => {
+  // 01.06.2026, 03:59:59.999 lokal — Stunde < dayBoundaryHour=4 → logisch 31.05
+  const local = new Date(2026, 5, 1, 3, 59, 59, 999);
+  assertEqual(logicalMonthFromIso(local.toISOString()), '2026-05', '01.06. 03:59 → Mai');
+});
+
+await test('Stempel exakt 04:00 am 1. eines Monats gehört zum neuen Monat', () => {
+  const local = new Date(2026, 5, 1, 4, 0, 0);
+  assertEqual(logicalMonthFromIso(local.toISOString()), '2026-06', '01.06. 04:00 → Juni');
+});
+
+await test('Stempel 23:59 am letzten Tag gehört zum gleichen Monat', () => {
+  const local = new Date(2026, 4, 31, 23, 59, 0);
+  assertEqual(logicalMonthFromIso(local.toISOString()), '2026-05', '31.05. 23:59 → Mai');
+});
+
+await test('null/leer → null', () => {
+  assertEqual(logicalMonthFromIso(null), null, 'null → null');
+  assertEqual(logicalMonthFromIso(''),   null, 'leer → null');
+});
+
+await test('PIF-Push-Filter: Start abends + Tageswechsel-Auto-Stop am 1. → beide im Vormonat-PIF', () => {
+  // Realistisches Szenario: 31.05. abends Start, 01.06. 03:59:59.999 Auto-Stop.
+  // Beide Einträge gehören in das Mai-PIF.
+  const startIso = new Date(2026, 4, 31, 22, 0, 0).toISOString();          // 31.05. 22:00
+  const stopIso  = new Date(2026, 5, 1, 3, 59, 59, 999).toISOString();     // 01.06. 03:59:59.999
+  const month = '2026-05';
+  const log = [
+    { nutzer: 'Test User', typ: 'wachdienst', aktion: 'start', zeitstempel: startIso },
+    { nutzer: 'Test User', typ: 'wachdienst', aktion: 'stop',  zeitstempel: stopIso, auto: true, autoReason: 'dayBoundary', dauer_ms: 21599999 },
+  ];
+  // Alter Filter (Bug): startsWith(month)
+  const oldFiltered = log.filter(e => e.zeitstempel?.startsWith(month));
+  assertEqual(oldFiltered.length, 1, 'Alter Filter verliert den Stop');
+  // Neuer Filter: logischer Monat
+  const newFiltered = log.filter(e => logicalMonthFromIso(e.zeitstempel) === month);
+  assertEqual(newFiltered.length, 2, 'Neuer Filter erfasst Start UND Tageswechsel-Stop');
 });
 
 /* ══════════════════════════════════════════════════════════════

@@ -1029,12 +1029,16 @@ const AUTO_STOP_REVIEW_REASONS = new Set(['maxDuration', 'zeitfensterEnd', 'dayB
 const AUTO_REASON_LABELS = {
   maxDuration:    'Max-Dauer erreicht',
   zeitfensterEnd: 'Zeitfenster abgelaufen',
-  dayBoundary:    'Tageswechsel (04:00)',
+  dayBoundary:    'Tageswechsel',
   shutdown:       'Gerät heruntergefahren',
   adminUserStop:  'Per Admin ausgestempelt',
   adminStopAll:   'Admin: Alle ausstempeln',
 };
 function autoReasonLabel(reason) {
+  if (reason === 'dayBoundary') {
+    const h = (typeof CONFIG !== 'undefined' && CONFIG?.dayBoundaryHour) ?? 4;
+    return `Tageswechsel (${String(h).padStart(2, '0')}:00)`;
+  }
   return AUTO_REASON_LABELS[reason] || 'Automatisch erzeugter Stop';
 }
 
