@@ -252,6 +252,23 @@ const TYPES = (CONFIG.types || [])
   .map(({ _origIdx, ...t }) => t);
 const TIME_KEYS = TYPES.filter(t => t.requiresZeitfenster).map(t => t.key);
 
+// Auto-Stop-Reasons: optionales Feld `autoReason` für Einträge mit `auto: true`.
+// Schreibstellen: checkZeitfensterEnd, checkTimeLimits, checkDayBoundary,
+// logAllActiveSessions, stopUserSessions, stopAllActiveSessions.
+// Konsumenten (Editor, Dashboard) müssen fehlende `autoReason` defensiv behandeln
+// — bestehende PIFs vor v1.3.18 haben das Feld nicht.
+const AUTO_REASONS = {
+  maxDuration:    'Max-Dauer erreicht',
+  zeitfensterEnd: 'Zeitfenster abgelaufen',
+  dayBoundary:    'Tageswechsel (04:00)',
+  shutdown:       'Gerät heruntergefahren',
+  adminUserStop:  'Per Admin ausgestempelt',
+  adminStopAll:   'Admin: Alle ausstempeln',
+};
+function autoReasonLabel(reason) {
+  return AUTO_REASONS[reason] || 'Automatisch erzeugter Stop';
+}
+
 // Dynamische CSS-Badge-Klassen für Typ-Farben in Admin/Log-Ansicht
 function injectTypeCSS() {
   const varMap = { blue: '--blue', green: '--green', amber: '--amber', red: '--red', violet: '--violet', grey: '--grey', orange: '--orange', cyan: '--cyan', pink: '--pink', lime: '--lime' };
@@ -472,6 +489,16 @@ function timeToMin(t) {
   const [h, m] = t.split(':').map(Number);
   return h * 60 + m;
 }
+// Soll für diesen Typ aktuell eine Zeitfenster-Prüfung greifen?
+// Standard: nur Typen mit `requiresZeitfenster`.
+// Erweiterung: solange ein Event-Override für diesen Typ aktiv ist, gilt das
+// Event-Zeitfenster auch für Typen ohne `requiresZeitfenster` (z. B. Anwesenheit).
+function typeNeedsZfCheck(type) {
+  if (!type) return false;
+  if (type.requiresZeitfenster) return true;
+  return !!ACTIVE_EVENT?.zeitfenster?.[type.key];
+}
+
 function isWithinZeitfensterForType(type) {
   const zf = getZeitfensterForType(type);
   if (!zf) return false;
@@ -516,15 +543,18 @@ function checkZeitfensterEnd() {
   USERS.forEach(user => {
     const state = allStates[user.id];
     if (!state) return;
-    TIME_KEYS.forEach(key => {
+    // Über alle Typen iterieren — Event-Overrides können Typen ohne requiresZeitfenster
+    // temporär unter ZF-Pflicht stellen (z. B. Anwesenheit nur 08:00–22:00 an Eventtagen).
+    TYPES.forEach(type => {
+      const key = type.key;
+      if (!typeNeedsZfCheck(type)) return;
       if (!state[key]) return;
-      const type = TYPES.find(t => t.key === key);
       if (isWithinZeitfensterForType(type)) return;
       const startMs = getTypeStartMs(user.name, type.logType);
       if (startMs === null) { state[key] = false; changed = true; return; }
       const stopTs = zeitfensterEndTs(type);
       const durMs  = calcDurationMs(user.name, type.logType, stopTs);
-      addEntry({ nutzer: user.name, typ: type.logType, aktion: 'stop', zeitstempel: stopTs, auto: true, dauer_ms: durMs });
+      addEntry({ nutzer: user.name, typ: type.logType, aktion: 'stop', zeitstempel: stopTs, auto: true, autoReason: 'zeitfensterEnd', dauer_ms: durMs });
       state[key] = false;
       changed = true;
       if (currentUser && currentUser.id === user.id) {
@@ -556,7 +586,7 @@ function checkTimeLimits() {
 
       // Auto-Stop
       const stopTs = new Date(startMs + type.maxDurationMs).toISOString();
-      addEntry({ nutzer: user.name, typ: type.logType, aktion: 'stop', zeitstempel: stopTs, auto: true, dauer_ms: type.maxDurationMs });
+      addEntry({ nutzer: user.name, typ: type.logType, aktion: 'stop', zeitstempel: stopTs, auto: true, autoReason: 'maxDuration', dauer_ms: type.maxDurationMs });
       state[type.key] = false;
 
       // Cooldown setzen (vom echten Stop, nicht Erkennungszeitpunkt – relevant bei schlafen)
@@ -609,7 +639,7 @@ function checkDayBoundary(now = new Date()) {
       if (!startLogKey) { state[type.key] = false; changed = true; return; }
       const durMs = calcDurationMs(user.name, type.logType, stopTs);
       addEntry(
-        { nutzer: user.name, typ: type.logType, aktion: 'stop', zeitstempel: stopTs, auto: true, dauer_ms: durMs },
+        { nutzer: user.name, typ: type.logType, aktion: 'stop', zeitstempel: stopTs, auto: true, autoReason: 'dayBoundary', dauer_ms: durMs },
         { targetLogKey: startLogKey }
       );
       state[type.key] = false;
@@ -1163,9 +1193,10 @@ function syncDashboard() {
     if (!group) return;
 
     const active        = !!state[key];
-    const inWindow      = type.requiresZeitfenster ? isWithinZeitfensterForType(type) : true;
-    const zf            = type.requiresZeitfenster ? getZeitfensterForType(type) : null;
-    const blocked       = type.requiresZeitfenster && !inWindow && !active;
+    const needsZf       = typeNeedsZfCheck(type);
+    const inWindow      = needsZf ? isWithinZeitfensterForType(type) : true;
+    const zf            = needsZf ? getZeitfensterForType(type) : null;
+    const blocked       = needsZf && !inWindow && !active;
     const cooldownUntil = state.cooldown?.[key];
     const inCooldown    = !!(cooldownUntil && new Date(cooldownUntil) > new Date());
     const canExtend     = !!(type.maxDurationMs && active);
@@ -1329,8 +1360,8 @@ function handleAction(key, action) {
     }
   }
 
-  // Zeitfenster-Sperre
-  if (action === 'start' && type.requiresZeitfenster && !isWithinZeitfensterForType(type)) {
+  // Zeitfenster-Sperre \u2014 gilt f\u00fcr requiresZeitfenster-Typen UND f\u00fcr Typen mit aktivem Event-Override
+  if (action === 'start' && typeNeedsZfCheck(type) && !isWithinZeitfensterForType(type)) {
     const zf = getZeitfensterForType(type);
     showToast(zf ? `Nur ${zf.start}\u2013${zf.end} Uhr m\u00f6glich` : 'Heute nicht verf\u00fcgbar');
     return;
@@ -2393,7 +2424,7 @@ function logAllActiveSessions() {
     TYPES.forEach(type => {
       if (state[type.key]) {
         const durMs = calcDurationMs(user.name, type.logType, now);
-        addEntry({ nutzer: user.name, typ: type.logType, aktion: 'stop', zeitstempel: now, auto: true, dauer_ms: durMs });
+        addEntry({ nutzer: user.name, typ: type.logType, aktion: 'stop', zeitstempel: now, auto: true, autoReason: 'shutdown', dauer_ms: durMs });
         state[type.key] = false;
         changed = true;
       }
@@ -2545,7 +2576,7 @@ function stopUserSessions(uid, userName) {
   TYPES.forEach(type => {
     if (!state[type.key]) return;
     const durMs = calcDurationMs(userName, type.logType, now);
-    addEntry({ nutzer: userName, typ: type.logType, aktion: 'stop', zeitstempel: now, auto: true, dauer_ms: durMs });
+    addEntry({ nutzer: userName, typ: type.logType, aktion: 'stop', zeitstempel: now, auto: true, autoReason: 'adminUserStop', dauer_ms: durMs });
     state[type.key] = false;
     count++;
   });
@@ -2733,7 +2764,8 @@ function downloadBackup(key) {
 }
 
 /* ── ALLE AUSSTEMPELN ───────────────────────────────────────── */
-function stopAllActiveSessions() {
+// autoReason: 'adminStopAll' (Default, Admin-Massen-Button) oder 'shutdown' (Aufruf aus safeShutdown)
+function stopAllActiveSessions(autoReason = 'adminStopAll') {
   const allStates = getAllStates();
   const now       = new Date().toISOString();
   let   count     = 0;
@@ -2744,7 +2776,7 @@ function stopAllActiveSessions() {
     TYPES.forEach(type => {
       if (!state[type.key]) return;
       const durMs = calcDurationMs(user.name, type.logType, now);
-      addEntry({ nutzer: user.name, typ: type.logType, aktion: 'stop', zeitstempel: now, auto: true, dauer_ms: durMs });
+      addEntry({ nutzer: user.name, typ: type.logType, aktion: 'stop', zeitstempel: now, auto: true, autoReason, dauer_ms: durMs });
       state[type.key] = false;
       count++;
     });
@@ -2768,7 +2800,7 @@ function safeShutdown() {
       USERS.filter(u => TYPES.some(t => allStates[u.id]?.[t.key])).map(u => u.id)
     );
 
-    stopAllActiveSessions();
+    stopAllActiveSessions('shutdown');
     document.getElementById('shutdown-time').textContent =
       'Heruntergefahren um ' + new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr';
     localStorage.removeItem('lgc_session');
@@ -3347,7 +3379,7 @@ function renderAdmin() {
     const ac   = e.aktion === 'start' ? 'start' : 'stop';
     const al   = e.aktion === 'start' ? '&#x25B6; Start' : '&#x25A0; Stop';
     const tl   = TYPES.find(t => t.logType === e.typ)?.label || e.typ;
-    const autoTag = e.auto ? ' <span class="badge badge-auto" title="Automatisch erzeugter Stop">Auto</span>' : '';
+    const autoTag = e.auto ? ` <span class="badge badge-auto" title="${escHtml(autoReasonLabel(e.autoReason))}">Auto</span>` : '';
 
     return `
       <tr>

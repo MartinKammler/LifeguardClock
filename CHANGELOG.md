@@ -4,6 +4,66 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.3.18] – 2026-05-28
+
+### Hinzugefügt
+
+- **Auto-Stop-Reasons** (`lifeguardclock.js`): Optionales Feld
+  `autoReason` für Stop-Einträge mit `auto: true`. Sechs Quellen
+  schreiben jetzt mit Reason: `maxDuration`, `zeitfensterEnd`,
+  `dayBoundary`, `shutdown`, `adminUserStop`, `adminStopAll`. Zentrale
+  Konstante `AUTO_REASONS` + `autoReasonLabel()`-Helper für
+  Klartext-Anzeige. Bestehende Einträge ohne `autoReason` bleiben
+  gültig (Fallback „Automatisch erzeugter Stop").
+- **Auto-Stop-Review im Editor-Validator** (`editor-app.js`,
+  `editor.html`): „Alles prüfen" zeigt zusätzlich „Auto-Stop prüfen"-
+  Karten für die 4 reviewbaren Reasons (`maxDuration`, `zeitfensterEnd`,
+  `dayBoundary`, `shutdown`). Pro Karte: **✓ Korrekt** (setzt
+  `confirmed: true` + `confirmedAt`) oder **🕐 Anpassen & bestätigen**
+  (neuer Zeitstempel + neu berechnete `dauer_ms` + `confirmed: true` +
+  `editedAt`). Bestätigte Einträge tauchen beim nächsten Validate
+  nicht mehr auf. `adminUserStop`/`adminStopAll` werden nicht als
+  Review-Issues gezeigt (bewusste Admin-Aktionen).
+- **Auto-Badge zeigt confirmed-Status** (`editor-app.js`,
+  `editor.html`): In der normalen Editor-Tabelle erscheint das
+  Auto-Badge **orange** für unbestätigte Auto-Stops und **grau mit ✓**
+  für bestätigte. Tooltip zeigt den konkreten Reason
+  („Max-Dauer erreicht", „Zeitfenster abgelaufen" usw.) und bei
+  confirmed zusätzlich „geprüft & bestätigt".
+- **Event-Zeitfenster für beliebige Typen** (`admin-app.js`,
+  `lifeguardclock.js`): Admin kann beim Anlegen eines Events Zeitfenster
+  für **alle** Typen setzen (nicht nur die mit `requiresZeitfenster`).
+  Neue Helper-Funktion `typeNeedsZfCheck(type)`: ein Typ ohne
+  `requiresZeitfenster` (z. B. Anwesenheit) wird **temporär** unter
+  ZF-Pflicht gestellt, solange ein Event-Override für ihn aktiv ist.
+  Außerhalb des Events verhält sich der Typ wieder unbeschränkt.
+  Greift in `handleAction` (Start-Sperre), `checkZeitfensterEnd`
+  (Auto-Stop bei Zeitfenster-Ende) und `syncDashboard`
+  (Button-Zustand).
+
+### Behoben
+
+- **Hardcoded Tagesgrenze im Editor** (`editor-app.js`,
+  `buildValidationIssues`): `const DAY_BOUNDARY = 4;` war hartcodiert.
+  Jetzt aus `CONFIG?.dayBoundaryHour ?? 4` — konsistent mit Stempeluhr,
+  Dashboard und Admin.
+
+### Tests
+
+- Neue Suite **typeNeedsZfCheck** (5 Tests) für die Event-Override-Logik.
+- Roundtrip-Test um `autoReason` erweitert; Rückwärtskompatibilität
+  („Alt-Eintrag ohne autoReason bleibt gültig") als eigener Test.
+
+### Service Worker
+
+- `CACHE_NAME` jetzt `lgc-shell-v1.3.18` (auto-derived).
+
+### Version
+
+- `APP_VERSION = '1.3.18'`
+
+---
+
 ## [1.3.17] – 2026-05-28
 
 ### Behoben

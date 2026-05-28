@@ -1372,9 +1372,11 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
   }
 
   function getZfTypes() {
-    // Typen mit requiresZeitfenster aus globalTypes oder window.CONFIG
+    // Alle Typen — User wählt per Checkbox welche im Event ein ZF-Override bekommen.
+    // requiresZeitfenster wird in der Stempeluhr automatisch ergänzt für Typen mit
+    // Event-Override (typeNeedsZfCheck), damit das Override auch tatsächlich greift.
     const src = (_globalTypes.length ? _globalTypes : window.CONFIG?.types) ?? [];
-    return src.filter(t => t.requiresZeitfenster);
+    return src;
   }
 
   function buildEventZfGrid(zeitfenster) {

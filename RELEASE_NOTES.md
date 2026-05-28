@@ -1,73 +1,93 @@
-# Release Notes – LifeguardClock v1.3.17
+# Release Notes – LifeguardClock v1.3.18
 
-## Tageswechsel-Auto-Stop: Off-by-1ms in der Tag-Boundary
+## Auto-Stop-Reasons, Editor-Review, Event-Zeitfenster für alle Typen
 
 ---
 
-## Was war das Symptom
+## Was neu ist
 
-Das Dashboard meldete beim Laden:
+### 1) Auto-Stops haben jetzt einen Grund
 
-> 1 Stop-Eintrag ohne Start ignoriert – bitte im Editor prüfen.
+Bisher schrieb die Stempeluhr `auto: true` ohne weitere Information.
+Jetzt steht optional ein **`autoReason`** dabei. Sechs Quellen sind
+benannt:
 
-Der Editor sagte aber: **alles in Ordnung**. Beide hatten Recht — und sie
-hatten Unrecht. Das Pair existierte; nur sahen Dashboard und Editor es
-auf unterschiedlichen Tagen.
+| Reason | Klartext |
+|---|---|
+| `maxDuration` | Max-Dauer erreicht (2 h Wach, 6 h Sani) |
+| `zeitfensterEnd` | Zeitfenster abgelaufen |
+| `dayBoundary` | Tageswechsel (04:00) |
+| `shutdown` | Gerät heruntergefahren |
+| `adminUserStop` | Per Admin ausgestempelt |
+| `adminStopAll` | Admin: Alle ausstempeln |
 
-## Was die Ursache war
+Bestehende PIFs ohne `autoReason` bleiben gültig — Konsumenten lesen
+defensiv und zeigen „Automatisch erzeugter Stop" als Fallback.
 
-`checkDayBoundary` schließt um 04:00 alle offenen Sessions mit einem
-Auto-Stop. Der Stempel wurde auf **exakt 04:00:00.000** gesetzt.
+### 2) Editor-Validator: „Auto-Stop prüfen"
 
-`entryLogicalDay` (Dashboard) und `todayISO` (Stempeluhr) verwenden
-`if (d.getHours() < boundary) → Vortag`. Der Vergleich `<` (statt `<=`)
-heißt: ein Zeitstempel um exakt 04:00:00 gehört zum **neuen** Tag.
+Beim **„Alles prüfen"** erscheinen zusätzlich zu open-start/orphan-stop/
+double-start/short-pair auch „Auto-Stop prüfen"-Karten — aber nur für
+die vier Reasons, die echte Aufmerksamkeit verlangen: `maxDuration`,
+`zeitfensterEnd`, `dayBoundary`, `shutdown`. Admin-Stops
+(`adminUserStop`, `adminStopAll`) sind bewusste Aktionen → kein Review.
 
-Damit landete der Auto-Stop im 27.05.-Bucket des Dashboards, der
-zugehörige Start (vom 26.05. abends) im 26.05.-Bucket. Pro Tag gruppiert
-sah das Dashboard einen Stop ohne Start. Der Editor gruppiert pro
-Nutzer+Typ über alle Tage und fand das Pair.
+Pro Karte zwei Aktionen:
 
-## Was der Fix tut
+- **✓ Korrekt**: setzt `confirmed: true` + `confirmedAt`. Auto-Flag und
+  Reason bleiben als Historie. Beim nächsten Validate ausgefiltert.
+- **🕐 Anpassen & bestätigen**: ändert `zeitstempel`, berechnet
+  `dauer_ms` aus dem zugehörigen Start neu, setzt `confirmed: true` +
+  `editedAt`. Für die häufigen Fälle „vergessen auszustempeln" und
+  „Auto-Stop war zu spät/zu früh".
 
-### Stempeluhr (`lifeguardclock.js`, `checkDayBoundary`)
+### 3) Auto-Badge unterscheidet confirmed
 
-```js
-boundaryTs.setHours(boundary, 0, 0, 0);
-boundaryTs.setMilliseconds(boundaryTs.getMilliseconds() - 1);
-```
+In der normalen Editor-Tabelle (nicht nur im Validator) ist das
+Auto-Badge jetzt **orange** für „noch zu prüfen" und **grau mit ✓**
+für „bestätigt". Tooltip zeigt den Reason im Klartext und bei
+confirmed zusätzlich „geprüft & bestätigt".
 
-Auto-Stops werden jetzt auf **03:59:59.999** geschrieben. Damit gehören
-sie konsistent zum Vortag — derselbe Tag wie der zugehörige Start.
+### 4) Event-Zeitfenster für alle Typen
 
-### Dashboard (`dashboard-app.js`, `buildDB`)
+Im Admin (`admin.html`) kannst du beim Anlegen eines Events jetzt
+Zeitfenster für **alle** Typen setzen — nicht nur für die mit
+`requiresZeitfenster`. Beispiel-Anwendungsfall: an einem Eventtag soll
+die Anwesenheit nur 08:00–22:00 möglich sein.
 
-Verwaiste Stops mit `dauer_ms > 0` werden nicht mehr verworfen:
+Die Stempeluhr respektiert das via neuer Helper-Funktion
+`typeNeedsZfCheck`: ein Typ ohne `requiresZeitfenster` wird **temporär**
+unter Zeitfenster-Pflicht gestellt, solange ein Event-Override für ihn
+aktiv ist. Außerhalb des Events verhält sich der Typ wieder
+unbeschränkt — kein Verhalten ändert sich außerhalb von Eventtagen.
 
-- Start-Zeitstempel aus `stopTs - dauer_ms` ableiten.
-- Wenn der berechnete Start-Tag ein anderer als der Stop-Tag ist:
-  Dauer dem **Tag des Starts** zurechnen.
-- Falls `dauer_ms` fehlt oder Start- und Stop-Tag identisch sind:
-  weiter als verwaister Stop zählen (bisheriges Verhalten).
+### 5) Bugfix: Hardcoded Tagesgrenze im Editor
 
-Damit werden bestehende Falscheinträge (Auto-Stops genau auf 04:00:00.000,
-vor v1.3.17 generiert) rückwirkend korrekt ausgewertet — keine
-Datenmigration nötig.
+`buildValidationIssues` nutzte `const DAY_BOUNDARY = 4;` hardcoded. Bei
+abweichendem `dayBoundaryHour` in der Config waren Validator-Ergebnisse
+inkonsistent zu Stempeluhr, Dashboard und Admin. Jetzt aus
+`CONFIG?.dayBoundaryHour ?? 4`.
 
-## Verifikation
+---
 
-Gegen das Backup-Verzeichnis `Nextcloud_Backup/LifeguardClock` getestet:
+## Geänderte Dateien
 
-- Vor Fix: 1 verwaister Stop (Robin Kwiet anwesenheit, 2026-05-27 04:00).
-- Nach Fix: 0 verwaiste Stops; 10,86 h korrekt am 2026-05-26 zugerechnet.
+| Datei | Was |
+|---|---|
+| `lifeguardclock.js` | `AUTO_REASONS` + `autoReasonLabel`; 6 Auto-Stop-Stellen mit `autoReason`; `typeNeedsZfCheck` + 3 Call-Sites (handleAction, checkZeitfensterEnd, syncDashboard); Log-Viewer-Tooltip |
+| `editor-app.js` | `AUTO_STOP_REVIEW_REASONS` + `AUTO_REASON_LABELS` + `autoReasonLabel`; neuer Issue-Typ `auto-stop-review`; `applyAutoStopConfirmFix` + `applyAutoStopAdjustFix`; Karten-Render + 2 Click-Handler; Auto-Badge orange/grau; `DAY_BOUNDARY` aus Config |
+| `editor.html` | CSS `badge-issue-type.auto-stop-review` + `badge-auto.confirmed` |
+| `admin-app.js` | `getZfTypes()` gibt alle Typen zurück |
+| `tests/test_LifeguardClock.html` | Neue Suite `typeNeedsZfCheck` (5 Tests); `autoReason`-Roundtrip-Test + Rückwärtskompatibilitäts-Test |
 
 ---
 
 ## Service Worker
 
-- `CACHE_NAME`: `lgc-shell-v1.3.17` (automatisch aus `APP_VERSION` abgeleitet)
+- `CACHE_NAME`: `lgc-shell-v1.3.18` (automatisch aus `APP_VERSION` abgeleitet)
 
 ## Migration / Update-Hinweise
 
-Keine. Bestehende PIFs bleiben unverändert; das Dashboard interpretiert
-sie ab v1.3.17 korrekt.
+Keine. Alle neuen Felder (`autoReason`, `confirmed`, `confirmedAt`,
+`editedAt`) sind optional. Bestehende PIFs/Logs werden unverändert
+weiterverwendet; Konsumenten lesen defensiv.
