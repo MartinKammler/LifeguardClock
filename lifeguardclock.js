@@ -588,10 +588,14 @@ function checkDayBoundary(now = new Date()) {
   if (currentDay === _lastKnownDay) return;
   _lastKnownDay = currentDay;
 
-  // Stoppt alle aktiven Sitzungen zum exakten Grenzzeitpunkt (z. B. 04:00:00)
+  // Stoppt alle aktiven Sitzungen 1 ms VOR dem Grenzzeitpunkt (z. B. 03:59:59.999).
+  // entryLogicalDay nutzt `hour < boundary` — Stops exakt auf 04:00:00 würden zum
+  // Folgetag gerechnet, während der zugehörige Start beim Vortag liegt. Das führt
+  // im Dashboard zu „verwaisten Stops". 1 ms davor → konsistent dem Vortag zugeordnet.
   const boundary  = CONFIG.dayBoundaryHour ?? 4;
   const boundaryTs = new Date(now);
   boundaryTs.setHours(boundary, 0, 0, 0);
+  boundaryTs.setMilliseconds(boundaryTs.getMilliseconds() - 1);
   const stopTs    = boundaryTs.toISOString();
   const allStates = getAllStates();
   let changed     = false;

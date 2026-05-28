@@ -4,6 +4,39 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.3.17] – 2026-05-28
+
+### Behoben
+
+- **Verwaister Tageswechsel-Auto-Stop im Dashboard** (`dashboard-app.js`,
+  `lifeguardclock.js`): `checkDayBoundary` schrieb den Auto-Stop bei
+  04:00:00.000 exakt — `entryLogicalDay` rechnet diesen Zeitstempel zum
+  Folgetag, der zugehörige Start lag aber im Vortag. Dashboard meldete
+  daher „Stop ohne Start", obwohl der Editor das Pair korrekt sah
+  (Editor paart über alle Tage hinweg, Dashboard pro Tag).
+
+  **Stempeluhr-Fix** (`lifeguardclock.js`, `checkDayBoundary`): Auto-Stop
+  wird jetzt 1 ms vor der Tagesgrenze geschrieben (03:59:59.999), damit
+  er logisch zum Vortag gehört.
+
+  **Dashboard-Fix** (`dashboard-app.js`, `buildDB`): Verwaiste Stops mit
+  `dauer_ms > 0` werden nicht mehr verworfen. Der Start-Zeitstempel wird
+  aus `stopTs - dauer_ms` abgeleitet; ist der berechnete Start-Tag ein
+  anderer als der Stop-Tag, wird die Dauer dem **Tag des Starts**
+  zugerechnet. Bestehende Falscheinträge (z. B. vor v1.3.17 generierte
+  Auto-Stops um exakt 04:00:00) werden damit rückwirkend korrekt
+  ausgewertet — keine Datenmigration nötig.
+
+### Service Worker
+
+- `CACHE_NAME` jetzt `lgc-shell-v1.3.17` (auto-derived).
+
+### Version
+
+- `APP_VERSION = '1.3.17'`
+
+---
+
 ## [1.3.16] – 2026-05-27
 
 ### Geändert

@@ -318,7 +318,26 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
             if (e.aktion === 'start') {
               openStart = e;
             } else if (e.aktion === 'stop') {
-              if (!openStart) { ignoredOrphanStops++; continue; } // verwaister Stop → überspringen
+              if (!openStart) {
+                // Verwaister Stop — kann ein tagesübergreifender Auto-Stop sein
+                // (Start am Vortag, Stop nach 04:00 Tagesgrenze). Wenn dauer_ms
+                // gesetzt ist, Dauer dem TAG DES STARTS zurechnen statt zu verwerfen.
+                const durMs = (e.dauer_ms > 0) ? e.dauer_ms : 0;
+                if (durMs > 0) {
+                  const startTs  = new Date(new Date(e.zeitstempel).getTime() - durMs).toISOString();
+                  const startDay = entryLogicalDay(startTs);
+                  if (startDay && startDay !== day) {
+                    personSet.add(p);
+                    if (!by[startDay])    by[startDay]    = {};
+                    if (!by[startDay][p]) by[startDay][p] = {};
+                    by[startDay][p][t] = (by[startDay][p][t] || 0) + durMs;
+                    typeTotals[t] = (typeTotals[t] || 0) + durMs;
+                    continue;
+                  }
+                }
+                ignoredOrphanStops++;
+                continue;
+              }
               let durMs = (e.dauer_ms > 0) ? e.dauer_ms : null;
               if (!durMs) {
                 durMs = new Date(e.zeitstempel) - new Date(openStart.zeitstempel);
