@@ -269,7 +269,7 @@ suite('User-Verwaltung Logik');
 
 await test('Nutzer hinzufügen', () => {
   const users = [];
-  const newUser = { id: genId(), name: 'Test User', pin: genOtp(), mustChangePIN: true };
+  const newUser = { id: genId('Test User'), name: 'Test User', pin: genOtp(), mustChangePIN: true };
   users.push(newUser);
   assertEqual(users.length, 1);
   assertEqual(users[0].name, 'Test User');
