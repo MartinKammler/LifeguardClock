@@ -1483,6 +1483,38 @@ suite('recomputeDurations – Dauer aus Struktur ableiten');
   eq('Eingabe unverändert (rein)', 12345, input.find(e => e.id === 2).dauer_ms);
 })();
 
+suite('Save-Gate – validatePairs blockiert nur strukturelle Fehler');
+(() => {
+  eq('sauberes Paar → 0', 0, validatePairs([
+    { id: 1, nutzer: 'A', typ: 'verwaltung', aktion: 'start', zeitstempel: '2026-05-30T06:00:00.000Z' },
+    { id: 2, nutzer: 'A', typ: 'verwaltung', aktion: 'stop',  zeitstempel: '2026-05-30T09:30:00.000Z', dauer_ms: 12600000 },
+  ]).size);
+
+  ok('offener Start → blockiert', validatePairs([
+    { id: 1, nutzer: 'A', typ: 'verwaltung', aktion: 'start', zeitstempel: '2026-05-30T06:00:00.000Z' },
+  ]).size > 0);
+
+  ok('Orphan-Stop → blockiert', validatePairs([
+    { id: 1, nutzer: 'A', typ: 'verwaltung', aktion: 'stop', zeitstempel: '2026-05-30T09:30:00.000Z', dauer_ms: 1 },
+  ]).size > 0);
+
+  ok('Doppel-Start → blockiert', validatePairs([
+    { id: 1, nutzer: 'A', typ: 'wachdienst', aktion: 'start', zeitstempel: '2026-05-30T08:00:00.000Z' },
+    { id: 2, nutzer: 'A', typ: 'wachdienst', aktion: 'start', zeitstempel: '2026-05-30T09:00:00.000Z' },
+    { id: 3, nutzer: 'A', typ: 'wachdienst', aktion: 'stop',  zeitstempel: '2026-05-30T10:00:00.000Z', dauer_ms: 1 },
+  ]).size > 0);
+
+  eq('Kurzpaar (5 min) → 0', 0, validatePairs([
+    { id: 1, nutzer: 'A', typ: 'helfer', aktion: 'start', zeitstempel: '2026-05-30T08:00:00.000Z' },
+    { id: 2, nutzer: 'A', typ: 'helfer', aktion: 'stop',  zeitstempel: '2026-05-30T08:05:00.000Z', dauer_ms: 300000 },
+  ]).size);
+
+  eq('Auto-Stop-Paar → 0', 0, validatePairs([
+    { id: 1, nutzer: 'A', typ: 'wachdienst', aktion: 'start', zeitstempel: '2026-05-30T08:00:00.000Z' },
+    { id: 2, nutzer: 'A', typ: 'wachdienst', aktion: 'stop',  zeitstempel: '2026-05-30T10:00:00.000Z', dauer_ms: 7200000, auto: true, autoReason: 'zeitfensterEnd' },
+  ]).size);
+})();
+
 render();
 </script>
 </body>
