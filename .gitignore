@@ -34,3 +34,6 @@ AGENTS.md
 
 # Git Worktrees
 .worktrees/
+
+# Node (nur Dev: Test-Runner-Abhängigkeiten)
+node_modules/
