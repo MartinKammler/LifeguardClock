@@ -1,131 +1,74 @@
-# Release Notes – LifeguardClock v1.4.0
+# Release Notes – LifeguardClock v1.4.1
 
-## Stabilität an Monatsgrenzen, Multi-Device-Robustheit, dynamische Labels
+## Lesbare, namensbasierte Benutzer-IDs + Klarnamen im Editor
 
 ---
 
-Minor-Release. Bündelt Stabilitäts- und Konsistenz-Verbesserungen aus
-mehreren Code-Review-Befunden. Kein neues Feature für Endnutzer — alles
-unter der Haube, aber wichtig für korrekte Auswertung bei längerem
-Betrieb und gelegentlichem Smartphone-Einsatz.
+Patch-Release. Behebt eine Inkonsistenz bei der Vergabe von Benutzer-IDs
+und macht die Editor-Cloud-Auswahl wieder lesbar. Keine
+Konfigurationsänderung nötig.
 
 ## Was neu ist
 
-### 1) PIF-Push verliert keine Tageswechsel-Auto-Stops mehr
+### 1) Neu angelegte Nutzer bekommen lesbare IDs
 
-**Bug:** Beim Push der monatlichen PIF wurde mit
-`e.zeitstempel?.startsWith(month)` gefiltert. Tageswechsel-Auto-Stops
-am 1. eines Monats (z. B. `2026-06-01T03:59:59.999Z`, logisch noch
-Vormonat) wurden vom Kalender-Prefix-Filter aussortiert und nie in die
-Cloud geschrieben — der Stop existierte nur im lokalen Tablet-Log.
+**Vorher:** Über die Admin-Oberfläche oder die In-App-Nutzerverwaltung
+angelegte Nutzer erhielten eine zufällige ID wie
+`u33b7561e-c374-417d-a7f3-1bdb9366aa82`. Die vordefinierten Nutzer hatten
+dagegen lesbare IDs (`manuel_lied`, `carmen_fest`). Das war inkonsistent
+und im Editor kaum zuzuordnen.
 
-**Fix:** Filter nach logischem Monat:
-```js
-.filter(e => logicalMonthFromIso(e.zeitstempel) === month)
+**Jetzt:** Beide Anlage-Pfade erzeugen einen stabilen, lesbaren Slug aus
+dem Namen:
+
+```
+Leon Lied        → leon_lied
+Bärbel Petermann → baerbel_petermann
 ```
 
-Neue Helper `logicalDayFromIso` und `logicalMonthFromIso` sind
-dayBoundaryHour-aware und an einer zentralen Stelle definiert.
+- Umlaute/ß werden umgeschrieben (`ä→ae`, `ö→oe`, `ü→ue`, `ß→ss`), übrige
+  Diakritika entfernt, Sonderzeichen zu `_` zusammengefasst.
+- Kollisionen werden mit `_2`, `_3`, … aufgelöst — geprüft gegen
+  bestehende IDs **und** gelöschte (Tombstones), damit keine alte ID
+  wiederverwendet wird.
+- Lässt sich aus einem Namen kein gültiger Slug bilden, bleibt es bei der
+  bisherigen `u…`-Variante (Fallback).
 
-### 2) handleAction reconciled jetzt ALLE Typen aus dem Log
+**Stabil:** Die ID wird **einmalig bei der Anlage** vergeben. Eine spätere
+Namensänderung lässt die ID unverändert — bestehende Stempeldateien
+verwaisen nicht.
 
-**Bug:** `handleAction` reconciled bisher nur den gedrückten Typ aus
-dem Log. Die Mutex- und AutoStartKeys-Logik weiter unten prüfte
-weiterhin den lokalen `state`-Cache. Im Multi-Device-Setup (Smartphone
-als Backup) konnte das zu parallelen offenen Sessions führen, wenn
-das Smartphone den PIF schon gepullt aber state noch nicht
-aktualisiert hatte.
+### 2) Editor zeigt Klarnamen statt interner IDs
 
-**Fix:** `rebuildStateFromLog(currentUser.id)` ganz oben in
-`handleAction`. Reconciled alle TYPES aus dem lokalen Log, bevor
-irgendwelche Checks laufen. Mutex/AutoStart treffen damit immer
-Entscheidungen auf konsistenter Basis.
+Die Cloud-Dateiauswahl im Editor löst die Benutzer-ID jeder
+PIF-Datei über die Nutzerliste (`lgc_users`) zum Anzeigenamen auf:
 
-`rebuildStateFromLog` ist optimiert: speichert nur bei tatsächlicher
-Änderung, kein unnötiger Cloud-Sync-Trigger.
-
-### 3) Editor-Auto-Stop-Korrektur über Monatsgrenze hinweg
-
-Wenn im Editor ein Auto-Stop angepasst wird und die neue Stop-Zeit
-einen anderen logischen Monat trifft (z. B. Tageswechsel-Auto-Stop in
-Mai-PIF wird auf 14:00 am 1. Juni korrigiert → logisch Juni), wird
-der Eintrag jetzt korrekt **verschoben**:
-
-1. Neuer Eintrag (neue ID, `movedFromId` als Audit-Trail) in Ziel-PIF
-   via `_saveEntriesToCloudPif` (3-way-merged).
-2. Original-Eintrag in Quell-PIF als Tombstone markieren
-   (`deleted: true, deletedAt, movedToMonth`).
-
-Reihenfolge **Insert-then-Tombstone**: schlägt der Insert in die
-Ziel-PIF fehl, bleibt der Original-Eintrag unverändert — kein
-Datenverlust.
-
-### 4) Dynamische Auto-Reason-Labels
-
-`autoReasonLabel('dayBoundary')` zeigte hardcoded
-„Tageswechsel (04:00)". Jetzt baut das Label die Stunde aus
-`CONFIG.dayBoundaryHour`:
-
-```js
-function autoReasonLabel(reason) {
-  if (reason === 'dayBoundary') {
-    const h = CONFIG?.dayBoundaryHour ?? 4;
-    return `Tageswechsel (${String(h).padStart(2,'0')}:00)`;
-  }
-  ...
-}
+```
+2026-05 – Leon Lied        (statt: 2026-05 – u33b7561e-…)
 ```
 
-In `lifeguardclock.js` und `editor-app.js` gleich behandelt.
+Ist eine ID lokal nicht bekannt, wird sie als Fallback weiterhin roh
+angezeigt — nichts verschwindet.
 
-### 5) Konsolidierer-Cutoff aus Config
+## Migration
 
-Im Admin-Konsolidierer war der Cutoff hardcoded:
-```js
-if (logDay < '2026-05-08') continue;
-```
+Die zwei letzten verbliebenen UUID-Bestands-IDs in der Cloud wurden
+einmalig bereinigt:
 
-Risiko: legitime Altdaten bei Saison-Wechsel oder Reimport wurden
-still ignoriert. Cutoff stammt jetzt aus `CONFIG.logStartDate`. Ist
-die Variable nicht gesetzt, gilt kein Cutoff.
+- ein aktiver Nutzer auf seinen Namens-Slug umgestellt (Nutzerliste +
+  zugehörige PIF-Datei umbenannt, Inhalt/Zeiten unverändert),
+- ein ausgemusterter Testaccount samt PIF entfernt.
 
----
-
-## Tests
-
-- **4 neue Integrationstests** für `handleAction` direkt (statt
-  rekonstruierter Hilfslogik): Auto-Stop blockt manuellen Stop;
-  Mutex erkennt Log-State; AutoStart erkennt Log-State;
-  Tageswechsel-Stop landet logisch im Vormonats-PIF.
-- **6 Tests** für `logicalMonthFromIso` inkl. PIF-Push-Filter-
-  Regressionstest gegen den alten `startsWith`-Bug.
-- **Dashboard-Tests Suite 5/6** auf paired start/stop umgestellt
-  (waren seit `ac2f7a5` kaputt, wurden vergessen umzustellen).
-- **Alter Tageswechsel-Test** auf v1.3.17-Verhalten angepasst
-  (Stop bei `03:59:59.999`, nicht `04:00:00`).
-
----
+Für beide wurden Tombstones gesetzt, damit alle Geräte beim nächsten
+Sync sauber konvergieren. Es ist **keine** Aktion an den Geräten nötig.
 
 ## Service Worker
 
-- `CACHE_NAME`: `lgc-shell-v1.4.0` (automatisch aus `APP_VERSION` abgeleitet)
+`CACHE_NAME` wird automatisch aus `APP_VERSION` abgeleitet:
+`lgc-shell-v1.4.1`. Beim nächsten Laden aktualisiert sich die PWA.
 
-## Migration / Update-Hinweise
+## Bekannte Einschränkungen
 
-Keine. Alle Änderungen sind rückwärtskompatibel:
-
-- Optionale Felder (`movedFromId`, `movedToMonth`, `confirmed`,
-  `autoReason`) sind nie Pflicht.
-- Bestehende PIFs/Logs werden unverändert weiterverwendet.
-- Auto-Stops, die vor v1.4 an Monatsgrenzen verloren gingen, werden
-  dadurch nicht rückwirkend wiederhergestellt — aber neue
-  Tageswechsel landen jetzt korrekt im richtigen PIF.
-
-## Was nicht in v1.4 ist
-
-Aus dem ursprünglich für v1.4 geplanten `hotfix_130`-Branch (ETag-
-Concurrency, optimistisches Locking) wurde nichts übernommen. Das
-Setup verzichtet bewusst weiter auf ETag/Server-Locking; die
-Multi-Device-Konsistenz beruht jetzt auf state-Log-Reconciliation und
-Tombstone-Merge — robust für 1 Haupt-Tablet + gelegentliches
-Smartphone-Backup.
+- Die ID-Vergabe leitet sich aus dem Namen ab; bei zwei Personen mit
+  exakt gleichem Namen entsteht ein nummeriertes Suffix (`_2`). Das ist
+  beabsichtigt und hält die IDs eindeutig und stabil.

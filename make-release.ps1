@@ -2,7 +2,7 @@
 # Aufruf: .\make-release.ps1 [-Version "0.4"]
 
 param(
-    [string]$Version = "1.4.0"
+    [string]$Version = "1.4.1"
 )
 
 $ErrorActionPreference = 'Stop'

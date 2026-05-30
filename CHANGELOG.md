@@ -4,6 +4,41 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.4.1] – 2026-05-30
+
+Patch-Release. Konsistente, lesbare Benutzer-IDs bei der Nutzeranlage und
+Klarnamen-Anzeige im Editor.
+
+### Geändert
+
+- **Namensbasierte Benutzer-IDs bei der Nutzeranlage** (`admin-app.js`,
+  `lifeguardclock.js`): Neu angelegte Nutzer erhalten künftig einen
+  lesbaren, stabilen Slug aus dem Namen (z. B. `Leon Lied` → `leon_lied`)
+  statt einer zufälligen UUID (`u33b7561e-…`). Neue Helfer `slugify` und
+  `genUserId` mit Umlaut-/Diakritika-Behandlung und Kollisions-Suffix
+  (`_2`, `_3`, …) gegen bestehende IDs **und** Tombstones. Der Algorithmus
+  reproduziert die bestehende Konvention der vordefinierten Nutzer. IDs
+  bleiben nach der Anlage stabil (Umbenennung ändert die ID nicht).
+- **Editor zeigt Klarnamen statt interner IDs** (`editor-app.js`): Die
+  Cloud-Dateiauswahl löst die User-ID jeder PIF-Datei über `lgc_users`
+  zum Anzeigenamen auf (`2026-05 – Leon Lied` statt
+  `2026-05 – u33b7561e-…`); unbekannte IDs fallen auf die ID zurück.
+
+### Migration
+
+- Einmalige Bereinigung der zwei verbliebenen UUID-Bestands-IDs in der
+  Cloud (Nutzerliste + zugehörige PIF-Dateien): ein Nutzer auf
+  Namens-Slug umgestellt, ein ausgemusterter Testaccount samt PIF
+  entfernt (Tombstones gesetzt, damit Geräte beim Sync konvergieren).
+
+### Tests
+
+- `tests/test_admin.html`: neue Suite für `slugify`/`genUserId`
+  (Umlaute/ß, Diakritika, Sonderzeichen, Kollisionen, Fallback) ersetzt
+  die veralteten Zeitstempel-ID-Tests.
+
+---
+
 ## [1.4.0] – 2026-05-28
 
 Minor-Release. Stabilitäts- und Konsistenz-Bundle aus mehreren
