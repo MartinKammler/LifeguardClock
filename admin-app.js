@@ -284,9 +284,33 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
     return String(Math.floor(100000 + Math.random() * 900000));
   }
 
-  function genId() {
-    if (typeof crypto !== 'undefined' && crypto.randomUUID) return 'u' + crypto.randomUUID();
-    return 'u' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+  function slugify(name) {
+    return String(name || '')
+      .trim()
+      .toLowerCase()
+      .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+      .normalize('NFD').replace(/[̀-ͯ]/g, '')   // übrige Diakritika entfernen
+      .replace(/[^a-z0-9]+/g, '_')                         // alles andere -> _
+      .replace(/^_|_$/g, '');                              // Rand-_ entfernen
+  }
+
+  function genUserId(name, takenIds = []) {
+    const taken = new Set(takenIds);
+    const base = slugify(name);
+    if (!base) {
+      return (typeof crypto !== 'undefined' && crypto.randomUUID)
+        ? 'u' + crypto.randomUUID()
+        : 'u' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+    }
+    if (!taken.has(base)) return base;
+    let i = 2;
+    while (taken.has(`${base}_${i}`)) i++;
+    return `${base}_${i}`;
+  }
+
+  function genId(name) {
+    const taken = [...users.map(u => u.id), ...removedIds];
+    return genUserId(name, taken);
   }
 
   function otpUsers() {
