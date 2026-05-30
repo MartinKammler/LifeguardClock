@@ -554,7 +554,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
     permChecks.forEach(cb => { if (cb.checked) permissions.push(cb.dataset.permKey); });
 
     const newUser = {
-      id: genId(),
+      id: genId(name),
       name: name,
       pin: genOtp(),
       mustChangePIN: true
