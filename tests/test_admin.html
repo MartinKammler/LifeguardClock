@@ -52,8 +52,33 @@ function genOtp() {
   return String(Math.floor(100000 + Math.random() * 900000));
 }
 
-function genId() {
-  return 'u' + Date.now();
+function slugify(name) {
+  return String(name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')   // übrige Diakritika entfernen
+    .replace(/[^a-z0-9]+/g, '_')                         // alles andere -> _
+    .replace(/^_|_$/g, '');                              // Rand-_ entfernen
+}
+
+function genUserId(name, takenIds = []) {
+  const taken = new Set(takenIds);
+  const base = slugify(name);
+  if (!base) {
+    return (typeof crypto !== 'undefined' && crypto.randomUUID)
+      ? 'u' + crypto.randomUUID()
+      : 'u' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+  }
+  if (!taken.has(base)) return base;
+  let i = 2;
+  while (taken.has(`${base}_${i}`)) i++;
+  return `${base}_${i}`;
+}
+
+function genId(name) {
+  // In tests, no live users/removedIds context — delegate to genUserId with empty taken list
+  return genUserId(name, []);
 }
 
 function escHtml(str) {
@@ -121,25 +146,46 @@ await test('PINs sind nicht alle gleich (Zufälligkeit)', () => {
   assert(pins.size > 1, 'Alle 20 PINs sind identisch');
 });
 
-/* ── Suite 2: genId ───────────────────────────────────────────── */
-suite('genId – Benutzer-ID Erzeugung');
+/* ── Suite 2: slugify / genUserId ─────────────────────────────── */
+suite('slugify / genUserId – Benutzer-ID Erzeugung');
 
-await test('beginnt mit u', () => {
-  assert(genId().startsWith('u'), 'ID soll mit u beginnen');
+await test('reproduziert bestehende Slug-Konvention', () => {
+  assertEqual(slugify('Manuel Lied'), 'manuel_lied', 'einfacher Name');
+  assertEqual(slugify('Bärbel Petermann'), 'baerbel_petermann', 'Umlaut ä');
+  assertEqual(slugify('Anja Schönfeld'), 'anja_schoenfeld', 'Umlaut ö');
 });
 
-await test('enthält Zeitstempel', () => {
-  const id = genId();
-  const num = parseInt(id.slice(1));
-  const now = Date.now();
-  assert(num > now - 1000 && num <= now, 'Zeitstempel soll nahe an Date.now() sein');
+await test('entfernt übrige Diakritika', () => {
+  assertEqual(slugify('José Núñez'), 'jose_nunez', 'Akzente werden entfernt');
 });
 
-await test('ist bei aufeinanderfolgenden Aufrufen unterschiedlich', async () => {
-  const a = genId();
-  await new Promise(r => setTimeout(r, 2));
-  const b = genId();
-  assert(a !== b, 'Zwei IDs sollen unterschiedlich sein');
+await test('bereinigt Sonderzeichen und Mehrfach-Trenner', () => {
+  assertEqual(slugify('  Anne-Marie  O\'Neil '), 'anne_marie_o_neil', 'Bindestrich/Apostroph/Spaces');
+  assertEqual(slugify('Max   Mustermann'), 'max_mustermann', 'mehrere Spaces -> ein _');
+});
+
+await test('genUserId hängt bei Kollision _2/_3 an', () => {
+  assertEqual(genUserId('Leon Lied', ['leon_lied']), 'leon_lied_2', 'erste Kollision');
+  assertEqual(genUserId('Leon Lied', ['leon_lied', 'leon_lied_2']), 'leon_lied_3', 'zweite Kollision');
+});
+
+await test('genUserId überspringt mehrere belegte IDs (gemischte Liste)', () => {
+  assertEqual(genUserId('Leon Lied', ['carmen_fest', 'leon_lied', 'leon_lied_2']), 'leon_lied_3',
+    'überspringt belegte Slugs unabhängig von der Reihenfolge');
+});
+
+await test('wandelt ü und ß korrekt um', () => {
+  assertEqual(slugify('Müller'), 'mueller', 'ü -> ue');
+  assertEqual(slugify('Weiß'), 'weiss', 'ß -> ss');
+});
+
+await test('genUserId ohne Kollision liefert reinen Slug', () => {
+  assertEqual(genUserId('Carmen Fest', ['manuel_lied']), 'carmen_fest', 'kein Suffix');
+});
+
+await test('leerer Slug fällt auf u-Fallback zurück', () => {
+  const id = genUserId('***', []);
+  assert(id.startsWith('u'), `Fallback-ID "${id}" soll mit u beginnen`);
 });
 
 /* ── Suite 3: escHtml ─────────────────────────────────────────── */
@@ -223,7 +269,7 @@ suite('User-Verwaltung Logik');
 
 await test('Nutzer hinzufügen', () => {
   const users = [];
-  const newUser = { id: genId(), name: 'Test User', pin: genOtp(), mustChangePIN: true };
+  const newUser = { id: genId('Test User'), name: 'Test User', pin: genOtp(), mustChangePIN: true };
   users.push(newUser);
   assertEqual(users.length, 1);
   assertEqual(users[0].name, 'Test User');

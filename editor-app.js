@@ -351,10 +351,15 @@ async function openCloudPicker() {
       return;
     }
     const sel = document.getElementById('cloud-file-select');
+    const known = loadKnownUsers();
     sel.innerHTML = hrefs.map(h => {
       const name = h.split('/').pop();
       const m    = name.match(/^lgc_pif_(.+)_(\d{4}-\d{2})\.json$/);
-      const label = m ? `${m[2]}  –  ${m[1]}` : name;
+      let label = name;
+      if (m) {
+        const u = known.find(x => x?.id === m[1]);
+        label = `${m[2]}  –  ${u?.name || m[1]}`;   // Klarname, sonst ID als Fallback
+      }
       return `<option value="${escHtml(h)}">${escHtml(label)}</option>`;
     }).join('');
     document.getElementById('modal-cloud').showModal();
