@@ -191,7 +191,15 @@ tests/test_admin.html            → Admin-Logik (OTP, Escaping, Nutzerverwaltun
 tests/test_sw.html               → Service Worker (Routing, Cache-Strategie)
 ```
 
-Kein Test-Runner nötig — direkt als HTML-Datei öffnen.
+Ausführen entweder headless über alle Suiten:
+
+```powershell
+npm install   # einmalig
+npm test      # startet installierten Edge/Chrome via puppeteer-core, Exit-Code 0/1
+```
+
+…oder einzeln durch direktes Öffnen der jeweiligen `tests/test_*.html` im Browser
+(unverändert möglich, kein Runner nötig).
 
 ---
 
