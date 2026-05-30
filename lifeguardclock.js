@@ -72,6 +72,30 @@ function saveUsers(list) {
   list.forEach(u => USERS.push(u));
   scheduleUsersCloudSync();
 }
+// Wandelt einen Anzeigenamen in einen stabilen, lesbaren Slug (z. B. "Manuel Lied" -> "manuel_lied").
+function slugify(name) {
+  return String(name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+}
+// Eindeutige User-ID aus dem Namen; bei Kollision _2/_3…; leerer Slug -> u-Fallback.
+function genUserId(name, takenIds = []) {
+  const taken = new Set(takenIds);
+  const base = slugify(name);
+  if (!base) {
+    return (typeof crypto !== 'undefined' && crypto.randomUUID)
+      ? 'u' + crypto.randomUUID()
+      : 'u' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+  }
+  if (!taken.has(base)) return base;
+  let i = 2;
+  while (taken.has(`${base}_${i}`)) i++;
+  return `${base}_${i}`;
+}
 
 /* ── Cloud-Konfiguration: Overlay beim Start ─────────────────
    pullConfigFromCloud() speichert die Cloud-Konfig in localStorage.
@@ -3157,7 +3181,8 @@ function saveUserEdit(id) {
   }
 
   if (isNew) {
-    const newUser = { id: 'u' + Date.now(), name, pin, mustChangePIN: true };
+    const takenIds = [...USERS.map(u => u.id), ...(CONFIG.removedUsers || [])];
+    const newUser = { id: genUserId(name, takenIds), name, pin, mustChangePIN: true };
     saveUsers([...USERS, newUser]);
     _pendingNew = false;
   } else {
