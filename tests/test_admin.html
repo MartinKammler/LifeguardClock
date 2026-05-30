@@ -169,9 +169,14 @@ await test('genUserId hängt bei Kollision _2/_3 an', () => {
   assertEqual(genUserId('Leon Lied', ['leon_lied', 'leon_lied_2']), 'leon_lied_3', 'zweite Kollision');
 });
 
-await test('genUserId kollidiert auch gegen Tombstones (removedIds)', () => {
-  assertEqual(genUserId('Leon Lied', ['leon_lied']), 'leon_lied_2',
-    'eine getombstonte ID gilt als belegt');
+await test('genUserId überspringt mehrere belegte IDs (gemischte Liste)', () => {
+  assertEqual(genUserId('Leon Lied', ['carmen_fest', 'leon_lied', 'leon_lied_2']), 'leon_lied_3',
+    'überspringt belegte Slugs unabhängig von der Reihenfolge');
+});
+
+await test('wandelt ü und ß korrekt um', () => {
+  assertEqual(slugify('Müller'), 'mueller', 'ü -> ue');
+  assertEqual(slugify('Weiß'), 'weiss', 'ß -> ss');
 });
 
 await test('genUserId ohne Kollision liefert reinen Slug', () => {
