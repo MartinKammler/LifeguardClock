@@ -454,6 +454,19 @@ async function saveToCloud() {
   if (!cloudFileUrl || !cloudDirty) return;
   const creds = getCloudCreds();
   if (!creds) return;
+
+  // Plausibilitäts-Gate: kein Speichern mit strukturell offenen Paaren
+  const issues = validatePairs(logData.log);
+  if (issues.size > 0) {
+    activeTab = 'validation';
+    renderAll();
+    showToast(`Speichern blockiert: ${issues.size} offene/unvollständige Einträge – bitte erst im Validierungs-Tab beheben.`);
+    return;
+  }
+  // dauer_ms aus aktuellem Struktur-Stand ableiten (Stop − zugehöriger Start)
+  logData.log = recomputeDurations(logData.log);
+  renderAll();
+
   const btn = document.getElementById('btn-cloud-save');
   btn.disabled = true; btn.textContent = '\u23F3 Speichere\u2026';
   const ctrl = new AbortController();
