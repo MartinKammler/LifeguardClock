@@ -302,6 +302,23 @@ function topPerson(db, typ) {
   return Object.entries(pt).sort((a,b)=>b[1]-a[1])[0][0];
 }
 
+function activityShares(totals, types) {
+  const base = types.reduce((s, t) => t === 'anwesenheit' ? s : s + (totals[t] || 0), 0);
+  if (base <= 0) return [];
+  return types
+    .filter(t => t !== 'anwesenheit' && (totals[t] || 0) > 0)
+    .map(t => ({ type: t, pct: (totals[t] || 0) / base * 100 }))
+    .sort((a, b) => b.pct - a.pct);
+}
+function attendanceCoverage(totals, types, requiresAnw) {
+  const anwMs = totals['anwesenheit'] || 0;
+  if (anwMs <= 0) return [];
+  return types
+    .filter(t => requiresAnw(t) && (totals[t] || 0) > 0)
+    .map(t => ({ type: t, pct: (totals[t] || 0) / anwMs * 100 }))
+    .sort((a, b) => b.pct - a.pct);
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // Suite 1 – fmtH (Stunden-Formatierung)
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -651,6 +668,43 @@ const noStopDB = buildDB([{
   ],
 }]);
 eq('Offener Start ohne Stop → kein Tag-Eintrag', 0, noStopDB.days.length);
+
+suite('activityShares – Anteil je Tätigkeit (ohne Anwesenheit)');
+(() => {
+  const H = 3600000;
+  const totals = { anwesenheit: 10*H, wachdienst: 6*H, sanitaetsdienst: 2*H, helfer: 2*H };
+  const types = ['anwesenheit','wachdienst','sanitaetsdienst','helfer'];
+  const s = activityShares(totals, types);
+  eq('anwesenheit nicht enthalten', false, s.some(x => x.type === 'anwesenheit'));
+  eq('3 Tätigkeiten', 3, s.length);
+  eq('Summe = 100', 100, Math.round(s.reduce((a,b) => a + b.pct, 0)));
+  eq('absteigend sortiert (wachdienst zuerst)', 'wachdienst', s[0].type);
+  eq('wachdienst 60%', 60, Math.round(s[0].pct));
+
+  const s2 = activityShares({ anwesenheit: 5*H, wachdienst: 5*H, helfer: 0 }, ['anwesenheit','wachdienst','helfer']);
+  eq('0h-Typ ausgelassen', 1, s2.length);
+  eq('wachdienst 100%', 100, Math.round(s2[0].pct));
+
+  eq('nur Anwesenheit → leer', 0, activityShares({ anwesenheit: 5*H }, ['anwesenheit']).length);
+})();
+
+suite('attendanceCoverage – pflichtige Tätigkeiten vs. Anwesenheit');
+(() => {
+  const H = 3600000;
+  const totals = { anwesenheit: 10*H, wachdienst: 6*H, sanitaetsdienst: 3*H, verwaltung: 4*H };
+  const types = ['anwesenheit','wachdienst','sanitaetsdienst','verwaltung'];
+  const requiresAnw = t => t === 'wachdienst' || t === 'sanitaetsdienst';
+  const c = attendanceCoverage(totals, types, requiresAnw);
+  eq('nur pflichtige Typen (2)', 2, c.length);
+  eq('verwaltung nicht enthalten', false, c.some(x => x.type === 'verwaltung'));
+  eq('wachdienst 60% der Anwesenheit', 60, Math.round(c.find(x => x.type === 'wachdienst').pct));
+  eq('sanitaetsdienst 30%', 30, Math.round(c.find(x => x.type === 'sanitaetsdienst').pct));
+
+  eq('Anwesenheit 0 → leer', 0, attendanceCoverage({ anwesenheit: 0, wachdienst: 3*H }, ['anwesenheit','wachdienst'], () => true).length);
+
+  const c2 = attendanceCoverage({ anwesenheit: 2*H, wachdienst: 3*H }, ['anwesenheit','wachdienst'], () => true);
+  eq('Quote 150% nicht gedeckelt', 150, Math.round(c2[0].pct));
+})();
 
 render();
 </script>

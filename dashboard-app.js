@@ -54,7 +54,10 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
     function _buildCfgMap(types) {
       types.forEach((t, i) => {
         const c = COLOR_PALETTE[t.color] || COLOR_PALETTE[COLOR_FALLBACK[i % 5]];
-        CFG_TYPE_MAP[t.logType] = { label: t.label, main: c.main, dim: c.dim, order: i };
+        CFG_TYPE_MAP[t.logType] = {
+          label: t.label, main: c.main, dim: c.dim, order: i,
+          requiresAnwesenheit: Array.isArray(t.autoStartKeys) && t.autoStartKeys.includes('anwesenheit'),
+        };
       });
     }
     try {
@@ -64,6 +67,12 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
     if (Object.keys(CFG_TYPE_MAP).length === 0 &&
         typeof CONFIG !== 'undefined' && Array.isArray(CONFIG?.types)) {
       _buildCfgMap(CONFIG.types.filter(t => !t.disabled));
+    }
+    // Fallback: wenn die Typ-Konfig keine autoStartKeys liefert, gelten diese Typen als anwesenheitspflichtig
+    if (!Object.values(CFG_TYPE_MAP).some(c => c.requiresAnwesenheit)) {
+      for (const lt of ['wachdienst', 'sanitaetsdienst', 'helfer']) {
+        if (CFG_TYPE_MAP[lt]) CFG_TYPE_MAP[lt].requiresAnwesenheit = true;
+      }
     }
 
     function buildTypeList(typeTotals) {
@@ -81,7 +90,10 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       sorted.forEach((lt, i) => {
         const cfg = CFG_TYPE_MAP[lt];
         const c   = cfg || COLOR_PALETTE[COLOR_FALLBACK[i % 5]];
-        T_INFO[lt] = { label: cfg?.label || KNOWN_LABELS[lt] || lt, main: c.main, dim: c.dim };
+        T_INFO[lt] = {
+          label: cfg?.label || KNOWN_LABELS[lt] || lt, main: c.main, dim: c.dim,
+          requiresAnwesenheit: !!cfg?.requiresAnwesenheit,
+        };
       });
     }
 
@@ -383,6 +395,23 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       renderPersonDetail();
     }
 
+    function activityShares(totals, types) {
+      const base = types.reduce((s, t) => t === 'anwesenheit' ? s : s + (totals[t] || 0), 0);
+      if (base <= 0) return [];
+      return types
+        .filter(t => t !== 'anwesenheit' && (totals[t] || 0) > 0)
+        .map(t => ({ type: t, pct: (totals[t] || 0) / base * 100 }))
+        .sort((a, b) => b.pct - a.pct);
+    }
+    function attendanceCoverage(totals, types, requiresAnw) {
+      const anwMs = totals['anwesenheit'] || 0;
+      if (anwMs <= 0) return [];
+      return types
+        .filter(t => requiresAnw(t) && (totals[t] || 0) > 0)
+        .map(t => ({ type: t, pct: (totals[t] || 0) / anwMs * 100 }))
+        .sort((a, b) => b.pct - a.pct);
+    }
+
     // ─── Übersicht ────────────────────────────────────────────────────────────
     function renderOverview() {
       // Gesamtsummen
@@ -448,49 +477,39 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
           </div>`;
       }).join('');
 
-      // Korrelation mit Anwesenheit
-      renderCorrelation(ptotals);
+      // Tätigkeits-Anteile + Anwesenheits-Abdeckung
+      renderActivityShares(totals);
 
       // Kalender
       renderCalendar();
     }
 
-    function pearsonR(xs, ys) {
-      const n = xs.length;
-      if (n < 2) return null;
-      const mx = xs.reduce((a,b) => a+b, 0) / n;
-      const my = ys.reduce((a,b) => a+b, 0) / n;
-      const num = xs.reduce((s,x,i) => s + (x - mx) * (ys[i] - my), 0);
-      const dx = Math.sqrt(xs.reduce((s,x) => s + (x - mx) ** 2, 0));
-      const dy = Math.sqrt(ys.reduce((s,y) => s + (y - my) ** 2, 0));
-      if (dx === 0 || dy === 0) return null;
-      return num / (dx * dy);
-    }
-
-    function renderCorrelation(ptotals) {
+    function renderActivityShares(totals) {
       const sec = document.getElementById('corr-section');
-      const corrTypes = TYPES.filter(t => t !== 'anwesenheit');
-      if (!TYPES.includes('anwesenheit') || corrTypes.length === 0 || DB.persons.length < 3) {
-        sec.style.display = 'none';
-        return;
+      const shares   = activityShares(totals, TYPES);
+      const coverage = attendanceCoverage(totals, TYPES, lt => !!T_INFO[lt]?.requiresAnwesenheit);
+      if (shares.length === 0 && coverage.length === 0) { sec.style.display = 'none'; return; }
+
+      const bar = (lt, pct) => `
+        <div class="corr-item" style="${tStyle(lt)}">
+          <div class="corr-label">${escHtml(T_INFO[lt]?.label || lt)}</div>
+          <div class="corr-bar-wrap">
+            <div class="corr-bar" style="width:${Math.min(pct, 100)}%;background:var(--type-color)"></div>
+          </div>
+          <div class="corr-val">${Math.round(pct)}&#x202F;%</div>
+        </div>`;
+
+      let html = '';
+      if (shares.length) {
+        html += `<div class="section-title">Tätigkeits-Anteile (ohne Anwesenheit)</div>
+      <div class="corr-grid">${shares.map(s => bar(s.type, s.pct)).join('')}</div>`;
       }
-      const anwVals = DB.persons.map(p => (ptotals[p]?.anwesenheit || 0) / 3600000);
-      const html = corrTypes.map(t => {
-        const tVals = DB.persons.map(p => (ptotals[p]?.[t] || 0) / 3600000);
-        const r = pearsonR(anwVals, tVals);
-        if (r === null) return '';
-        const pct = Math.round(Math.abs(r) * 100);
-        return `
-          <div class="corr-item" style="${tStyle(t)}">
-            <div class="corr-label">Anwesenheit &#x2194; ${escHtml(T_INFO[t]?.label || t)}</div>
-            <div class="corr-bar-wrap">
-              <div class="corr-bar" style="width:${pct}%;background:var(--type-color)"></div>
-            </div>
-            <div class="corr-val">${r >= 0 ? '+' : ''}${r.toFixed(2)}</div>
-          </div>`;
-      }).filter(Boolean).join('');
-      document.getElementById('corr-grid').innerHTML = html || '<span style="color:var(--text-3);font-size:13px">Nicht genug Daten</span>';
-      sec.style.display = html ? '' : 'none';
+      if (coverage.length) {
+        html += `<div class="section-title">Anteil an der Anwesenheit</div>
+      <div class="corr-grid">${coverage.map(c => bar(c.type, c.pct)).join('')}</div>`;
+      }
+      sec.innerHTML = html;
+      sec.style.display = '';
     }
 
     function renderCalendar() {
