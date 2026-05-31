@@ -393,13 +393,13 @@ function findLogKeyForOpenStart(userName, logType) {
 }
 // Gibt den exakten Zeitstempel des Zeitfenster-Endes zurück (in der Vergangenheit liegend).
 // Falls das berechnete Ende in der Zukunft liegt, wird ein Tag subtrahiert.
-function zeitfensterEndTs(type) {
+function zeitfensterEndTs(type, now = new Date()) {
   const zf = getZeitfensterForType(type);
-  if (!zf) return new Date().toISOString();
+  if (!zf) return now.toISOString();
   const [h, m] = zf.end.split(':').map(Number);
-  const d = new Date();
+  const d = new Date(now);
   d.setHours(h, m, 0, 0);
-  if (d > new Date()) d.setDate(d.getDate() - 1);
+  if (d > now) d.setDate(d.getDate() - 1);
   return d.toISOString();
 }
 
