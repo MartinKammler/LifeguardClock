@@ -128,13 +128,13 @@ function findLogKeyForOpenStart(userName, logType) {
   }
   return null;
 }
-function zeitfensterEndTs(type) {
+function zeitfensterEndTs(type, now = new Date()) {
   const zf = getZeitfensterForType(type);
-  if (!zf) return new Date().toISOString();
+  if (!zf) return now.toISOString();
   const [h, m] = zf.end.split(':').map(Number);
-  const d = new Date();
+  const d = new Date(now);
   d.setHours(h, m, 0, 0);
-  if (d > new Date()) d.setDate(d.getDate() - 1);
+  if (d > now) d.setDate(d.getDate() - 1);
   return d.toISOString();
 }
 function addEntry(entry, { targetLogKey } = {}) {
@@ -3195,32 +3195,24 @@ suite('zeitfensterEndTs – korrekter Zeitfenster-End-Zeitstempel');
 
 await test('Fenster-Ende liegt in der Vergangenheit → heutiges Datum mit dieser Uhrzeit', () => {
   resetStore(); resetConfig(); rebuildTypes(); resetUsers();
-  const now = new Date();
-  // Setze Ende auf 1 Stunde vor jetzt → muss heute sein (in der Vergangenheit)
-  const endH = (now.getHours() - 1 + 24) % 24;
-  const endStr = `${String(endH).padStart(2,'0')}:00`;
-  saveZeitfensterForType('wachdienst', '00:00', endStr);
+  const now = new Date(2026, 5, 15, 12, 0, 0);   // fester Bezug: 15.06.2026 12:00 (lokal)
+  saveZeitfensterForType('wachdienst', '00:00', '11:00');  // Ende vor now → heute
   const type = TYPES.find(t => t.key === 'wachdienst');
-  const ts = zeitfensterEndTs(type);
-  const result = new Date(ts);
-  assertEqual(result.getHours(), endH, 'Stunde muss Fenster-Ende entsprechen');
+  const result = new Date(zeitfensterEndTs(type, now));
+  assertEqual(result.getHours(), 11, 'Stunde muss Fenster-Ende entsprechen');
   assert(result <= now, 'Zeitstempel muss in der Vergangenheit liegen');
+  assertEqual(result.getDate(), 15, 'Tag muss heutig sein (15.)');
 });
 
 await test('Fenster-Ende liegt in der Zukunft → gestern mit dieser Uhrzeit', () => {
   resetStore(); resetConfig(); rebuildTypes(); resetUsers();
-  const now = new Date();
-  // Setze Ende auf 1 Stunde nach jetzt → muss gestern sein (in der Vergangenheit)
-  const endH = (now.getHours() + 1) % 24;
-  const endStr = `${String(endH).padStart(2,'0')}:00`;
-  saveZeitfensterForType('wachdienst', '00:00', endStr);
+  const now = new Date(2026, 5, 15, 12, 0, 0);   // fester Bezug: 15.06.2026 12:00 (lokal)
+  saveZeitfensterForType('wachdienst', '00:00', '13:00');  // Ende nach now → muss gestern sein
   const type = TYPES.find(t => t.key === 'wachdienst');
-  const ts = zeitfensterEndTs(type);
-  const result = new Date(ts);
+  const result = new Date(zeitfensterEndTs(type, now));
   assert(result <= now, 'Zeitstempel muss in der Vergangenheit liegen (gestern)');
-  assertEqual(result.getHours(), endH, 'Stunde muss Fenster-Ende entsprechen');
-  const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
-  assertEqual(result.getDate(), yesterday.getDate(), 'Tag muss gestrig sein');
+  assertEqual(result.getHours(), 13, 'Stunde muss Fenster-Ende entsprechen');
+  assertEqual(result.getDate(), 14, 'Tag muss gestrig sein (14.)');
 });
 
 /* ══════════════════════════════════════════════════════════════
