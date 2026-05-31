@@ -1,74 +1,61 @@
-# Release Notes – LifeguardClock v1.4.1
+# Release Notes – LifeguardClock v1.4.1a
 
-## Lesbare, namensbasierte Benutzer-IDs + Klarnamen im Editor
+## Editor: korrekte Dauern beim Speichern + Plausibilitäts-Gate
 
 ---
 
-Patch-Release. Behebt eine Inkonsistenz bei der Vergabe von Benutzer-IDs
-und macht die Editor-Cloud-Auswahl wieder lesbar. Keine
-Konfigurationsänderung nötig.
+Folge-Release zu v1.4.1. Behebt, dass im Editor gespeicherte Dauern im Widerspruch
+zu ihren eigenen Zeitstempeln stehen konnten. Keine Konfigurationsänderung nötig.
 
 ## Was neu ist
 
-### 1) Neu angelegte Nutzer bekommen lesbare IDs
+### 1) Dauern werden beim Speichern aus dem aktuellen Stand abgeleitet
 
-**Vorher:** Über die Admin-Oberfläche oder die In-App-Nutzerverwaltung
-angelegte Nutzer erhielten eine zufällige ID wie
-`u33b7561e-c374-417d-a7f3-1bdb9366aa82`. Die vordefinierten Nutzer hatten
-dagegen lesbare IDs (`manuel_lied`, `carmen_fest`). Das war inkonsistent
-und im Editor kaum zuzuordnen.
+**Problem:** Die Dauer eines Stops (`dauer_ms`) war ein gespeicherter Snapshot, der nur
+beim direkten Editieren der Zeit neu berechnet wurde. Beim **Umbauen** eines Tages
+(Einträge löschen, hinzufügen, verschieben) oder bei **Auto-Stops** blieb die alte Dauer
+stehen — sie konnte dann gegen einen falschen, früheren Start gebunden sein (real
+beobachtet: ein 08:00→11:30-Paar mit angezeigten 22:35 h).
 
-**Jetzt:** Beide Anlage-Pfade erzeugen einen stabilen, lesbaren Slug aus
-dem Namen:
+**Jetzt:** Beim „☁ Speichern" wird die Dauer **jedes** Stops neu berechnet als
+`Stop − zugehöriger Start`, über sequentielles Pairing pro Person und Typ (erster Start ↔
+erster Stop, zweiter ↔ zweiter usw.). Auto-Stops werden gleich behandelt; ihre
+`auto`/`autoReason`-Markierungen bleiben erhalten. `dauer_ms` ist damit ein **abgeleiteter
+Wert**, der nie mehr den Zeitstempeln widersprechen kann.
 
-```
-Leon Lied        → leon_lied
-Bärbel Petermann → baerbel_petermann
-```
+> Nebeneffekt: Bereits vorhandene falsche Dauern in einer Datei werden automatisch
+> korrigiert, sobald die Datei das nächste Mal im Editor gespeichert wird.
 
-- Umlaute/ß werden umgeschrieben (`ä→ae`, `ö→oe`, `ü→ue`, `ß→ss`), übrige
-  Diakritika entfernt, Sonderzeichen zu `_` zusammengefasst.
-- Kollisionen werden mit `_2`, `_3`, … aufgelöst — geprüft gegen
-  bestehende IDs **und** gelöschte (Tombstones), damit keine alte ID
-  wiederverwendet wird.
-- Lässt sich aus einem Namen kein gültiger Slug bilden, bleibt es bei der
-  bisherigen `u…`-Variante (Fallback).
+### 2) Striktes Plausibilitäts-Gate beim Speichern
 
-**Stabil:** Die ID wird **einmalig bei der Anlage** vergeben. Eine spätere
-Namensänderung lässt die ID unverändert — bestehende Stempeldateien
-verwaisen nicht.
+Vor dem Speichern prüft der Editor die Struktur. **Blockiert** wird das Speichern bei:
 
-### 2) Editor zeigt Klarnamen statt interner IDs
+| Problem | Bedeutung |
+|---|---|
+| offener Start | Start ohne zugehörigen Stop |
+| Stop ohne Start | „Orphan"-Stop |
+| Doppel-Start | zweiter Start, bevor der erste gestoppt wurde |
 
-Die Cloud-Dateiauswahl im Editor löst die Benutzer-ID jeder
-PIF-Datei über die Nutzerliste (`lgc_users`) zum Anzeigenamen auf:
+Bei einem Problem springt der Editor in den **Validierungs-Tab** und zeigt einen Hinweis —
+es wird **nichts** in die Cloud geschrieben, bis der Stand sauber ist. Das passt zum
+Workflow „abends editieren, wenn alle Stempelzeiten erledigt sind".
 
-```
-2026-05 – Leon Lied        (statt: 2026-05 – u33b7561e-…)
-```
-
-Ist eine ID lokal nicht bekannt, wird sie als Fallback weiterhin roh
-angezeigt — nichts verschwindet.
-
-## Migration
-
-Die zwei letzten verbliebenen UUID-Bestands-IDs in der Cloud wurden
-einmalig bereinigt:
-
-- ein aktiver Nutzer auf seinen Namens-Slug umgestellt (Nutzerliste +
-  zugehörige PIF-Datei umbenannt, Inhalt/Zeiten unverändert),
-- ein ausgemusterter Testaccount samt PIF entfernt.
-
-Für beide wurden Tombstones gesetzt, damit alle Geräte beim nächsten
-Sync sauber konvergieren. Es ist **keine** Aktion an den Geräten nötig.
+**Nur Hinweise (blockieren nicht):** „verdächtig kurze Dauer" (< 15 min) und
+„Auto-Stop prüfen" — damit lassen sich legitime kurze Dienste weiterhin speichern.
 
 ## Service Worker
 
-`CACHE_NAME` wird automatisch aus `APP_VERSION` abgeleitet:
-`lgc-shell-v1.4.1`. Beim nächsten Laden aktualisiert sich die PWA.
+`CACHE_NAME` wird automatisch aus `APP_VERSION` abgeleitet: `lgc-shell-v1.4.1a`. Beim
+nächsten Laden aktualisiert sich die PWA.
+
+## Update / Migration
+
+- Keine Konfigurationsänderung nötig.
+- Die Korrektur greift im **Editor** beim Speichern. Tablet/Haupt-App ändern sich nicht.
 
 ## Bekannte Einschränkungen
 
-- Die ID-Vergabe leitet sich aus dem Namen ab; bei zwei Personen mit
-  exakt gleichem Namen entsteht ein nummeriertes Suffix (`_2`). Das ist
-  beabsichtigt und hält die IDs eindeutig und stabil.
+- Falsche Dauern in alten Dateien werden erst beim nächsten Editor-Speichern der
+  jeweiligen Datei korrigiert (kein automatischer Massendurchlauf).
+- Eine bewusst manuell gesetzte, von `Stop − Start` abweichende Dauer wird beim Speichern
+  überschrieben — beabsichtigt, damit Dauern nie den Zeiten widersprechen.
