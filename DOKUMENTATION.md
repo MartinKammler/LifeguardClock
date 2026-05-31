@@ -1118,7 +1118,7 @@ Es werden automatisch alle Dateien eingelesen, die dem Muster
 
 | Tab | Inhalt |
 |---|---|
-| **Übersicht** | Gesamtsummen je Typ, Top-5-Ranglisten für alle Typen (inkl. Anwesenheit), Korrelationsanalyse, Aktivitätskalender |
+| **Übersicht** | Gesamtsummen je Typ, Top-5-Ranglisten für alle Typen (inkl. Anwesenheit), Tätigkeits-Anteile, Aktivitätskalender |
 | **Tage** | ← → Navigation durch alle geladenen Tage, Tabelle pro Person mit Gesamtzeile |
 | **Wochen** | ← → Navigation nach Kalenderwoche (ISO), Wochensummen pro Person |
 | **Personen** | Personen-Filter, Summary-Cards mit % der Anwesenheit, vollständige Tageshistorie je Person |
@@ -1129,23 +1129,25 @@ Es werden automatisch alle Dateien eingelesen, die dem Muster
 Im Übersicht-Tab wird ein Monatskalender angezeigt. Tage mit Daten sind farbig
 hervorgehoben und anklickbar – ein Klick springt direkt zur Tagesdetailansicht.
 
-### Korrelationsanalyse
+### Tätigkeits-Anteile
 
-Im Übersicht-Tab erscheint unterhalb der Top-Listen der Abschnitt
-**„Korrelation mit Anwesenheit"** – sofern:
+Im Übersicht-Tab erscheint unterhalb der Top-Listen ein Abschnitt mit zwei club-weiten
+Kennzahlen (aggregiert über alle geladenen Personen und Tage):
 
-- Der Typ `anwesenheit` in den Daten vorhanden ist
-- Mind. ein weiterer Typ existiert
-- Mind. **3 Personen** geladen sind (weniger ergibt keine statistisch sinnvolle Aussage)
+**Tätigkeits-Anteile (ohne Anwesenheit)** – wieviel Prozent der geleisteten Arbeit auf
+jede Tätigkeit entfällt. Anwesenheit ist die Klammer und zählt nicht als eigene Scheibe;
+die echten Tätigkeiten (Wachdienst, Sanitätsdienst, Helfer, Ausbildung, Verwaltung)
+summieren sich zu **100 %**.
 
-Berechnet wird der **Pearson-Korrelationskoeffizient r** (−1 … +1) zwischen den
-Gesamtstunden Anwesenheit und Gesamtstunden des jeweiligen Typs, aggregiert pro Person.
+**Anteil an der Anwesenheit** – für jede anwesenheitspflichtige Tätigkeit (Typ, dessen
+`autoStartKeys` `anwesenheit` enthält – i. d. R. Wachdienst/Sanitätsdienst/Helfer):
+`Tätigkeits-Stunden / Anwesenheit-Stunden × 100`. Der Balken ist auf 100 % gedeckelt; der
+angezeigte Wert kann darüber liegen, wenn mehrere Dienste parallel zur selben Anwesenheit
+laufen.
 
-| Wert | Bedeutung |
-|---|---|
-| nahe +1 | Wer viel anwesend ist, hat auch viele Stunden dieses Typs |
-| nahe 0 | Kein linearer Zusammenhang |
-| nahe −1 | Gegensätzlicher Zusammenhang (selten sinnvoll) |
+Beide Kennzahlen brauchen keine Mindest-Personenzahl. *(Bis v1.4.1 stand hier stattdessen
+eine Pearson-Korrelation „Anwesenheit ↔ Typ"; sie wurde in v1.4.2 durch diese
+Anteils-Kennzahlen ersetzt.)*
 
 ### Prozentanteil Anwesenheit (Personen-Tab)
 
@@ -1230,6 +1232,11 @@ Bei jedem Render wird automatisch geprüft, ob alle `start`-Einträge ein passen
 `stop` haben und umgekehrt. Problematische Einträge werden mit ⚠ markiert.
 Der Header-Badge zeigt die Gesamtanzahl offener Einträge.
 
+Seit v1.4.1a **blockieren** diese strukturellen Fehler (offener Start, Stop ohne Start,
+Doppel-Start) das **☁ Speichern**: Der Editor verweigert das Hochladen und weist auf die
+offenen Einträge hin, bis der Stand sauber ist. Verdächtig kurze Paare und
+Auto-Stop-Hinweise sind reine Hinweise und blockieren nicht.
+
 Erkannte Fehler:
 
 | Fehler | Erkennung |
@@ -1238,14 +1245,20 @@ Erkannte Fehler:
 | Stop ohne Start | Stop erscheint ohne vorangehenden Start |
 | Doppelter Start | Zweiter Start bevor der erste geschlossen wurde |
 
-### dauer_ms Auto-Berechnung
+### dauer_ms-Berechnung
 
-Beim Speichern einer Bearbeitung:
+Beim Bearbeiten einzelner Zeitstempel:
 
 - Wird ein **Stop**-Zeitstempel geändert: Der nächstgelegene vorangehende `start`
   desselben Nutzers und Typs wird gesucht, `dauer_ms` neu berechnet.
 - Wird ein **Start**-Zeitstempel geändert: Der nächstfolgende `stop` desselben
   Nutzers und Typs wird neu berechnet.
+
+Zusätzlich beim **☁ Speichern** (ab v1.4.1a): Die Dauer **aller** Stop-Einträge wird aus
+dem aktuellen Struktur-Stand neu abgeleitet (`Stop − zugehöriger Start`, sequentielles
+Pairing pro Person und Typ). Eine gespeicherte Dauer kann damit nicht mehr im Widerspruch
+zu ihren Zeitstempeln stehen — auch nicht nach Löschen/Hinzufügen/Verschieben von
+Einträgen oder bei Auto-Stops.
 
 ### Timeline-Ansicht
 
@@ -1281,13 +1294,17 @@ Bis zu 50 Schritte werden gespeichert.
 ## Tests
 
 Alle Unit-Tests liegen im Unterordner `tests/` und können direkt als HTML-Datei
-im Browser geöffnet werden – kein Build-System, kein Node.js erforderlich.
+im Browser geöffnet werden – kein Build-System nötig. Alternativ führt **`npm test`**
+alle Suiten headless aus (`run-tests.mjs` via `puppeteer-core`, steuert den installierten
+Edge/Chrome – kein Browser-Download; einmalig `npm install`).
 
 | Datei | Testet |
 |---|---|
-| `tests/test_LifeguardClock.html` | Kernfunktionen von LifeguardClock (43 Suites) |
-| `tests/test_dashboard.html` | Datenaggregation und Formatierung (`dashboard.html`) |
-| `tests/test_editor.html` | Validierung, Mutationen, Undo/Redo (`editor.html`) |
+| `tests/test_LifeguardClock.html` | Kernfunktionen der Stempeluhr (`lifeguardclock.js`) |
+| `tests/test_admin.html` | Admin-Logik: OTP, `slugify`/`genUserId`, Escaping, Nutzer-/Event-Verwaltung |
+| `tests/test_dashboard.html` | Datenaggregation, Tätigkeits-Anteile, Formatierung (`dashboard.html`) |
+| `tests/test_editor.html` | Validierung, Save-Recompute, Mutationen, Undo/Redo (`editor.html`) |
+| `tests/test_sw.html` | Service Worker (Routing, Cache-Strategie) |
 
 ---
 
@@ -1368,18 +1385,19 @@ PowerShell-Skript, das ein ZIP-Archiv mit allen Dateien für eine Weitergabe erz
 Sensible Dateien (`config.js`, `admin_config.js`) werden bewusst ausgelassen.
 
 ```powershell
-.\make-release.ps1 -Version "0.8"
+.\make-release.ps1 -Version "1.4.2"
 ```
 
-Erzeugt `LifeguardClock-v0.8.zip` mit:
+Erzeugt `LifeguardClock-v1.4.2.zip` mit:
 
 - Allen HTML-Apps + externen JS-Dateien (`lifeguardclock.js`, `admin-app.js`, `dashboard-app.js`, `editor-app.js`)
-- `sw.js`, `manifest.json`, `Logo.png`, `jsqr.min.js`, `qrcode.min.js`
+- `sw.js`, `version.js`, `manifest.json`, `Logo.png`, `jsqr.min.js`, `qrcode.min.js`
 - `config.example.js`, `admin_config.example.js`, Presets
 - `admin-server.py`, `admin-server.bat`
 - `README.md`, `DOKUMENTATION.md`, `CHANGELOG.md`, `LICENSE`
 - Tests (`tests/`)
 
-> **Hinweis:** `CACHE_NAME` in `sw.js` vor einem Release auf die neue Version bumpen
-> (z. B. `lgc-shell-v12`), damit Nutzer nicht die gecachte alte Version erhalten.
+> **Hinweis:** Vor einem Release nur `APP_VERSION` in `version.js` bumpen. `sw.js` leitet
+> `CACHE_NAME` automatisch daraus ab (`lgc-shell-v<APP_VERSION>`) – ein manueller
+> `sw.js`-Bump ist nicht mehr nötig.
 
