@@ -99,6 +99,7 @@ function validatePairs(log) {
   const issues = new Set();
   const groups = {};
   for (const e of log) {
+    if (e.deleted) continue;  // Tombstones nicht mitwerten — 1:1 wie editor-app.js
     const k = `${e.nutzer}|${e.typ}`;
     if (!groups[k]) groups[k] = [];
     groups[k].push(e);
@@ -118,6 +119,28 @@ function validatePairs(log) {
     if (openStart) issues.add(openStart.id);
   }
   return issues;
+}
+function recomputeDurations(log) {
+  const groups = {};
+  for (const e of log) {
+    if (e.deleted) continue;
+    const k = `${e.nutzer}|${e.typ}`;
+    (groups[k] = groups[k] || []).push(e);
+  }
+  const newDur = new Map();   // Original-Eintrag → neue dauer_ms
+  for (const entries of Object.values(groups)) {
+    const sorted = [...entries].sort((a, b) => new Date(a.zeitstempel) - new Date(b.zeitstempel));
+    let openStart = null;
+    for (const e of sorted) {
+      if (e.aktion === 'start') {
+        openStart = e;
+      } else if (openStart) {
+        newDur.set(e, new Date(e.zeitstempel).getTime() - new Date(openStart.zeitstempel).getTime());
+        openStart = null;
+      }
+    }
+  }
+  return log.map(e => newDur.has(e) ? { ...e, dauer_ms: newDur.get(e) } : e);
 }
 function findPairedStart(stopEntry) {
   const stopTs = new Date(stopEntry.zeitstempel).getTime();
@@ -1411,6 +1434,86 @@ function detectCrossPersonEntries(pifCache) {
   };
   const { totalMoved } = detectCrossPersonEntries(pifCache);
   eq('20-5: PIF ohne userId → kein Eingriff', 0, totalMoved);
+})();
+
+// ─── Suite recomputeDurations – Dauer aus Struktur ableiten ──────────────────
+suite('recomputeDurations – Dauer aus Struktur ableiten');
+(() => {
+  // einfaches Paar 08:00→11:30 = 3,5 h
+  const l1 = recomputeDurations([
+    { id: 1, nutzer: 'A', typ: 'verwaltung', aktion: 'start', zeitstempel: '2026-05-30T06:00:00.000Z' },
+    { id: 2, nutzer: 'A', typ: 'verwaltung', aktion: 'stop',  zeitstempel: '2026-05-30T09:30:00.000Z', dauer_ms: 81300000 },
+  ]);
+  eq('einfaches Paar: dauer 3,5 h', 12600000, l1.find(e => e.id === 2).dauer_ms);
+
+  const l2 = recomputeDurations([
+    { id: 1, nutzer: 'A', typ: 'wachdienst', aktion: 'start', zeitstempel: '2026-05-30T08:00:00.000Z' },
+    { id: 2, nutzer: 'A', typ: 'wachdienst', aktion: 'stop',  zeitstempel: '2026-05-30T10:00:00.000Z', dauer_ms: 0 },
+    { id: 3, nutzer: 'A', typ: 'wachdienst', aktion: 'start', zeitstempel: '2026-05-30T12:00:00.000Z' },
+    { id: 4, nutzer: 'A', typ: 'wachdienst', aktion: 'stop',  zeitstempel: '2026-05-30T13:00:00.000Z', dauer_ms: 0 },
+  ]);
+  eq('Session 1: 2 h', 7200000, l2.find(e => e.id === 2).dauer_ms);
+  eq('Session 2: 1 h', 3600000, l2.find(e => e.id === 4).dauer_ms);
+
+  const l3 = recomputeDurations([
+    { id: 1, nutzer: 'A', typ: 'wachdienst', aktion: 'start', zeitstempel: '2026-05-30T12:01:00.000Z' },
+    { id: 2, nutzer: 'A', typ: 'wachdienst', aktion: 'stop',  zeitstempel: '2026-05-30T13:49:00.000Z', dauer_ms: 21600000, auto: true, autoReason: 'zeitfensterEnd' },
+  ]);
+  const a = l3.find(e => e.id === 2);
+  eq('Auto-Stop dauer neu (1:48)', 6480000, a.dauer_ms);
+  ok('Auto-Stop behält auto', a.auto === true);
+  eq('Auto-Stop behält autoReason', 'zeitfensterEnd', a.autoReason);
+
+  const l4 = recomputeDurations([
+    { id: 1, nutzer: 'A', typ: 'sanitaetsdienst', aktion: 'start', zeitstempel: '2026-05-30T06:00:00.000Z', deleted: true },
+    { id: 2, nutzer: 'A', typ: 'sanitaetsdienst', aktion: 'start', zeitstempel: '2026-05-30T09:00:00.000Z' },
+    { id: 3, nutzer: 'A', typ: 'sanitaetsdienst', aktion: 'stop',  zeitstempel: '2026-05-30T11:00:00.000Z', dauer_ms: 99 },
+  ]);
+  eq('gelöschter Start ignoriert → 2 h', 7200000, l4.find(e => e.id === 3).dauer_ms);
+
+  const l5 = recomputeDurations([
+    { id: 1, nutzer: 'A', typ: 'helfer', aktion: 'stop', zeitstempel: '2026-05-30T11:00:00.000Z', dauer_ms: 555 },
+  ]);
+  eq('Orphan-Stop unverändert', 555, l5.find(e => e.id === 1).dauer_ms);
+
+  const input = [
+    { id: 1, nutzer: 'A', typ: 'verwaltung', aktion: 'start', zeitstempel: '2026-05-30T06:00:00.000Z' },
+    { id: 2, nutzer: 'A', typ: 'verwaltung', aktion: 'stop',  zeitstempel: '2026-05-30T07:00:00.000Z', dauer_ms: 12345 },
+  ];
+  recomputeDurations(input);
+  eq('Eingabe unverändert (rein)', 12345, input.find(e => e.id === 2).dauer_ms);
+})();
+
+suite('Save-Gate – validatePairs blockiert nur strukturelle Fehler');
+(() => {
+  eq('sauberes Paar → 0', 0, validatePairs([
+    { id: 1, nutzer: 'A', typ: 'verwaltung', aktion: 'start', zeitstempel: '2026-05-30T06:00:00.000Z' },
+    { id: 2, nutzer: 'A', typ: 'verwaltung', aktion: 'stop',  zeitstempel: '2026-05-30T09:30:00.000Z', dauer_ms: 12600000 },
+  ]).size);
+
+  ok('offener Start → blockiert', validatePairs([
+    { id: 1, nutzer: 'A', typ: 'verwaltung', aktion: 'start', zeitstempel: '2026-05-30T06:00:00.000Z' },
+  ]).size > 0);
+
+  ok('Orphan-Stop → blockiert', validatePairs([
+    { id: 1, nutzer: 'A', typ: 'verwaltung', aktion: 'stop', zeitstempel: '2026-05-30T09:30:00.000Z', dauer_ms: 1 },
+  ]).size > 0);
+
+  ok('Doppel-Start → blockiert', validatePairs([
+    { id: 1, nutzer: 'A', typ: 'wachdienst', aktion: 'start', zeitstempel: '2026-05-30T08:00:00.000Z' },
+    { id: 2, nutzer: 'A', typ: 'wachdienst', aktion: 'start', zeitstempel: '2026-05-30T09:00:00.000Z' },
+    { id: 3, nutzer: 'A', typ: 'wachdienst', aktion: 'stop',  zeitstempel: '2026-05-30T10:00:00.000Z', dauer_ms: 1 },
+  ]).size > 0);
+
+  eq('Kurzpaar (5 min) → 0', 0, validatePairs([
+    { id: 1, nutzer: 'A', typ: 'helfer', aktion: 'start', zeitstempel: '2026-05-30T08:00:00.000Z' },
+    { id: 2, nutzer: 'A', typ: 'helfer', aktion: 'stop',  zeitstempel: '2026-05-30T08:05:00.000Z', dauer_ms: 300000 },
+  ]).size);
+
+  eq('Auto-Stop-Paar → 0', 0, validatePairs([
+    { id: 1, nutzer: 'A', typ: 'wachdienst', aktion: 'start', zeitstempel: '2026-05-30T08:00:00.000Z' },
+    { id: 2, nutzer: 'A', typ: 'wachdienst', aktion: 'stop',  zeitstempel: '2026-05-30T10:00:00.000Z', dauer_ms: 7200000, auto: true, autoReason: 'zeitfensterEnd' },
+  ]).size);
 })();
 
 render();

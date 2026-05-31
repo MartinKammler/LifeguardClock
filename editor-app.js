@@ -454,6 +454,19 @@ async function saveToCloud() {
   if (!cloudFileUrl || !cloudDirty) return;
   const creds = getCloudCreds();
   if (!creds) return;
+
+  // Plausibilitäts-Gate: kein Speichern mit strukturell offenen Paaren
+  const issues = validatePairs(logData.log);
+  if (issues.size > 0) {
+    activeTab = 'validation';
+    renderAll();
+    showToast(`Speichern blockiert: ${issues.size} offene/unvollständige Einträge – bitte erst im Validierungs-Tab beheben.`);
+    return;
+  }
+  // dauer_ms aus aktuellem Struktur-Stand ableiten (Stop − zugehöriger Start)
+  logData.log = recomputeDurations(logData.log);
+  renderAll();
+
   const btn = document.getElementById('btn-cloud-save');
   btn.disabled = true; btn.textContent = '\u23F3 Speichere\u2026';
   const ctrl = new AbortController();
@@ -973,6 +986,28 @@ function validatePairs(log) {
     if (openStart) issues.add(openStart.id); // unclosed
   }
   return issues;
+}
+function recomputeDurations(log) {
+  const groups = {};
+  for (const e of log) {
+    if (e.deleted) continue;
+    const k = `${e.nutzer}|${e.typ}`;
+    (groups[k] = groups[k] || []).push(e);
+  }
+  const newDur = new Map();   // Original-Eintrag → neue dauer_ms
+  for (const entries of Object.values(groups)) {
+    const sorted = [...entries].sort((a, b) => new Date(a.zeitstempel) - new Date(b.zeitstempel));
+    let openStart = null;
+    for (const e of sorted) {
+      if (e.aktion === 'start') {
+        openStart = e;
+      } else if (openStart) {
+        newDur.set(e, new Date(e.zeitstempel).getTime() - new Date(openStart.zeitstempel).getTime());
+        openStart = null;
+      }
+    }
+  }
+  return log.map(e => newDur.has(e) ? { ...e, dauer_ms: newDur.get(e) } : e);
 }
 
 // ─── Kurzstempel-Cleanup-Helpers ─────────────────────────────────────────────

@@ -4,6 +4,23 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [Unreleased]
+
+### Geändert
+
+- **Editor leitet Dauern beim Speichern ab** (`editor-app.js`): Beim „☁ Speichern"
+  wird `dauer_ms` jedes Stops aus dem aktuellen Struktur-Stand neu berechnet
+  (`Stop − zugehöriger Start`, sequentielles Pairing pro `nutzer|typ`). Damit können
+  gespeicherte Dauern nicht mehr im Widerspruch zu ihren Zeitstempeln stehen (z. B.
+  nach Löschen/Hinzufügen/Verschieben von Einträgen oder bei Auto-Stops). Neue reine
+  Funktion `recomputeDurations`.
+- **Striktes Plausibilitäts-Gate beim Speichern**: Offene Starts, Stops ohne Start
+  und Doppel-Starts blockieren das Speichern (Hinweis + Sprung in den
+  Validierungs-Tab, via `validatePairs`). Verdächtig kurze Paare und Auto-Stop-Reviews
+  bleiben reine Hinweise und blockieren nicht.
+
+---
+
 ## [1.4.1] – 2026-05-30
 
 Patch-Release. Konsistente, lesbare Benutzer-IDs bei der Nutzeranlage und
