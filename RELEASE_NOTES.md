@@ -1,61 +1,54 @@
-# Release Notes – LifeguardClock v1.4.1a
+# Release Notes – LifeguardClock v1.4.2
 
-## Editor: korrekte Dauern beim Speichern + Plausibilitäts-Gate
+## Dashboard: aussagekräftige Tätigkeits-Anteile statt Korrelation
 
 ---
 
-Folge-Release zu v1.4.1. Behebt, dass im Editor gespeicherte Dauern im Widerspruch
-zu ihren eigenen Zeitstempeln stehen konnten. Keine Konfigurationsänderung nötig.
+Die Übersicht im Dashboard zeigte bisher eine personenübergreifende
+Pearson-Korrelation („Anwesenheit ↔ Typ"). Auf dem aggregierten Gesamt-Dashboard war
+das wenig aussagekräftig. Ersetzt durch zwei verständliche, club-weite Kennzahlen.
+Keine Konfigurationsänderung nötig.
 
 ## Was neu ist
 
-### 1) Dauern werden beim Speichern aus dem aktuellen Stand abgeleitet
+### 1) Tätigkeits-Anteile (ohne Anwesenheit)
 
-**Problem:** Die Dauer eines Stops (`dauer_ms`) war ein gespeicherter Snapshot, der nur
-beim direkten Editieren der Zeit neu berechnet wurde. Beim **Umbauen** eines Tages
-(Einträge löschen, hinzufügen, verschieben) oder bei **Auto-Stops** blieb die alte Dauer
-stehen — sie konnte dann gegen einen falschen, früheren Start gebunden sein (real
-beobachtet: ein 08:00→11:30-Paar mit angezeigten 22:35 h).
+Wieviel Prozent der **geleisteten Arbeit** entfällt auf jede Tätigkeit. Anwesenheit ist
+die Klammer und zählt nicht als eigene Scheibe — die echten Tätigkeiten (Wachdienst,
+Sanitätsdienst, Helfer, Ausbildung, Verwaltung) summieren sich zu **100%**.
 
-**Jetzt:** Beim „☁ Speichern" wird die Dauer **jedes** Stops neu berechnet als
-`Stop − zugehöriger Start`, über sequentielles Pairing pro Person und Typ (erster Start ↔
-erster Stop, zweiter ↔ zweiter usw.). Auto-Stops werden gleich behandelt; ihre
-`auto`/`autoReason`-Markierungen bleiben erhalten. `dauer_ms` ist damit ein **abgeleiteter
-Wert**, der nie mehr den Zeitstempeln widersprechen kann.
+Beispiel: „Wachdienst 60% · Sanitätsdienst 25% · Helfer 15%".
 
-> Nebeneffekt: Bereits vorhandene falsche Dauern in einer Datei werden automatisch
-> korrigiert, sobald die Datei das nächste Mal im Editor gespeichert wird.
+### 2) Anteil an der Anwesenheit
 
-### 2) Striktes Plausibilitäts-Gate beim Speichern
+Für jede **anwesenheitspflichtige** Tätigkeit (Wachdienst, Sanitätsdienst, Helfer): wie
+viel Prozent der Anwesenheit damit gefüllt wurde — `Tätigkeits-Stunden / Anwesenheit ×
+100`. Zeigt, wie produktiv die Präsenzzeit genutzt wurde.
 
-Vor dem Speichern prüft der Editor die Struktur. **Blockiert** wird das Speichern bei:
+Hinweise:
+- Die Balkenbreite ist auf 100% gedeckelt, die **Zahl kann über 100%** liegen, wenn mehrere
+  Dienste parallel zur selben Anwesenheit laufen.
+- „Anwesenheitspflichtig" wird aus der Typ-Konfiguration abgeleitet (`autoStartKeys`
+  enthält `anwesenheit`); ohne Cloud-Typkonfig greift ein Fallback für
+  Wachdienst/Sanitätsdienst/Helfer.
 
-| Problem | Bedeutung |
-|---|---|
-| offener Start | Start ohne zugehörigen Stop |
-| Stop ohne Start | „Orphan"-Stop |
-| Doppel-Start | zweiter Start, bevor der erste gestoppt wurde |
-
-Bei einem Problem springt der Editor in den **Validierungs-Tab** und zeigt einen Hinweis —
-es wird **nichts** in die Cloud geschrieben, bis der Stand sauber ist. Das passt zum
-Workflow „abends editieren, wenn alle Stempelzeiten erledigt sind".
-
-**Nur Hinweise (blockieren nicht):** „verdächtig kurze Dauer" (< 15 min) und
-„Auto-Stop prüfen" — damit lassen sich legitime kurze Dienste weiterhin speichern.
+Beide Kennzahlen sind **club-weit** (über alle Personen und den geladenen Zeitraum) und
+brauchen — anders als die alte Korrelation — keine Mindest-Personenzahl. Die
+„% der Anwesenheit"-Karten in der **Personen-Detailansicht** bleiben unverändert.
 
 ## Service Worker
 
-`CACHE_NAME` wird automatisch aus `APP_VERSION` abgeleitet: `lgc-shell-v1.4.1a`. Beim
+`CACHE_NAME` wird automatisch aus `APP_VERSION` abgeleitet: `lgc-shell-v1.4.2`. Beim
 nächsten Laden aktualisiert sich die PWA.
 
 ## Update / Migration
 
 - Keine Konfigurationsänderung nötig.
-- Die Korrektur greift im **Editor** beim Speichern. Tablet/Haupt-App ändern sich nicht.
+- Betrifft nur das **Dashboard** (Auswertung); Stempeluhr/Editor unverändert.
 
 ## Bekannte Einschränkungen
 
-- Falsche Dauern in alten Dateien werden erst beim nächsten Editor-Speichern der
-  jeweiligen Datei korrigiert (kein automatischer Massendurchlauf).
-- Eine bewusst manuell gesetzte, von `Stop − Start` abweichende Dauer wird beim Speichern
-  überschrieben — beabsichtigt, damit Dauern nie den Zeiten widersprechen.
+- Die Quoten in „Anteil an der Anwesenheit" können > 100% sein (parallele Dienste) — das
+  ist fachlich korrekt, aber erklärungsbedürftig.
+- Echte zeitliche Überdeckung (Intervall-Vereinigung) wird nicht berechnet; die Kennzahlen
+  beruhen auf aggregierten Stundensummen.
