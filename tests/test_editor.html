@@ -99,6 +99,7 @@ function validatePairs(log) {
   const issues = new Set();
   const groups = {};
   for (const e of log) {
+    if (e.deleted) continue;  // Tombstones nicht mitwerten — 1:1 wie editor-app.js
     const k = `${e.nutzer}|${e.typ}`;
     if (!groups[k]) groups[k] = [];
     groups[k].push(e);
