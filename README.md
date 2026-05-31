@@ -93,7 +93,7 @@ Läuft lokal im Browser, liest JSON-Dateien aus dem Cloud-Sync-Ordner ein.
 
 - Cloud laden (WebDAV-Direktzugriff) oder Ordner laden (File System Access API)
 - Tabs: Übersicht · Tage · Wochen · Personen · Export
-- Korrelationsanalyse Anwesenheit ↔ Wachdienst / Sanitätsdienst
+- Tätigkeits-Anteile (Anteil je Tätigkeit an der geleisteten Arbeit) und Anteil der anwesenheitspflichtigen Dienste an der Anwesenheit
 - CSV-Export (Rohdaten, Wochensummen, Gesamtsummen)
 - Unterstützt Multi-Gerät: liest `lgc_pif_*`-Dateien (per Nutzer) und `lgc_*_DATUM.json`-Dateien (per Gerät), dedupliziert automatisch
 
