@@ -477,49 +477,39 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
           </div>`;
       }).join('');
 
-      // Korrelation mit Anwesenheit
-      renderCorrelation(ptotals);
+      // Tätigkeits-Anteile + Anwesenheits-Abdeckung
+      renderActivityShares(totals);
 
       // Kalender
       renderCalendar();
     }
 
-    function pearsonR(xs, ys) {
-      const n = xs.length;
-      if (n < 2) return null;
-      const mx = xs.reduce((a,b) => a+b, 0) / n;
-      const my = ys.reduce((a,b) => a+b, 0) / n;
-      const num = xs.reduce((s,x,i) => s + (x - mx) * (ys[i] - my), 0);
-      const dx = Math.sqrt(xs.reduce((s,x) => s + (x - mx) ** 2, 0));
-      const dy = Math.sqrt(ys.reduce((s,y) => s + (y - my) ** 2, 0));
-      if (dx === 0 || dy === 0) return null;
-      return num / (dx * dy);
-    }
-
-    function renderCorrelation(ptotals) {
+    function renderActivityShares(totals) {
       const sec = document.getElementById('corr-section');
-      const corrTypes = TYPES.filter(t => t !== 'anwesenheit');
-      if (!TYPES.includes('anwesenheit') || corrTypes.length === 0 || DB.persons.length < 3) {
-        sec.style.display = 'none';
-        return;
+      const shares   = activityShares(totals, TYPES);
+      const coverage = attendanceCoverage(totals, TYPES, lt => !!T_INFO[lt]?.requiresAnwesenheit);
+      if (shares.length === 0 && coverage.length === 0) { sec.style.display = 'none'; return; }
+
+      const bar = (lt, pct) => `
+        <div class="corr-item" style="${tStyle(lt)}">
+          <div class="corr-label">${escHtml(T_INFO[lt]?.label || lt)}</div>
+          <div class="corr-bar-wrap">
+            <div class="corr-bar" style="width:${Math.min(pct, 100)}%;background:var(--type-color)"></div>
+          </div>
+          <div class="corr-val">${Math.round(pct)}&#x202F;%</div>
+        </div>`;
+
+      let html = '';
+      if (shares.length) {
+        html += `<div class="section-title">Tätigkeits-Anteile (ohne Anwesenheit)</div>
+      <div class="corr-grid">${shares.map(s => bar(s.type, s.pct)).join('')}</div>`;
       }
-      const anwVals = DB.persons.map(p => (ptotals[p]?.anwesenheit || 0) / 3600000);
-      const html = corrTypes.map(t => {
-        const tVals = DB.persons.map(p => (ptotals[p]?.[t] || 0) / 3600000);
-        const r = pearsonR(anwVals, tVals);
-        if (r === null) return '';
-        const pct = Math.round(Math.abs(r) * 100);
-        return `
-          <div class="corr-item" style="${tStyle(t)}">
-            <div class="corr-label">Anwesenheit &#x2194; ${escHtml(T_INFO[t]?.label || t)}</div>
-            <div class="corr-bar-wrap">
-              <div class="corr-bar" style="width:${pct}%;background:var(--type-color)"></div>
-            </div>
-            <div class="corr-val">${r >= 0 ? '+' : ''}${r.toFixed(2)}</div>
-          </div>`;
-      }).filter(Boolean).join('');
-      document.getElementById('corr-grid').innerHTML = html || '<span style="color:var(--text-3);font-size:13px">Nicht genug Daten</span>';
-      sec.style.display = html ? '' : 'none';
+      if (coverage.length) {
+        html += `<div class="section-title">Anteil an der Anwesenheit</div>
+      <div class="corr-grid">${coverage.map(c => bar(c.type, c.pct)).join('')}</div>`;
+      }
+      sec.innerHTML = html;
+      sec.style.display = '';
     }
 
     function renderCalendar() {
