@@ -383,6 +383,23 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       renderPersonDetail();
     }
 
+    function activityShares(totals, types) {
+      const base = types.reduce((s, t) => t === 'anwesenheit' ? s : s + (totals[t] || 0), 0);
+      if (base <= 0) return [];
+      return types
+        .filter(t => t !== 'anwesenheit' && (totals[t] || 0) > 0)
+        .map(t => ({ type: t, pct: (totals[t] || 0) / base * 100 }))
+        .sort((a, b) => b.pct - a.pct);
+    }
+    function attendanceCoverage(totals, types, requiresAnw) {
+      const anwMs = totals['anwesenheit'] || 0;
+      if (anwMs <= 0) return [];
+      return types
+        .filter(t => requiresAnw(t) && (totals[t] || 0) > 0)
+        .map(t => ({ type: t, pct: (totals[t] || 0) / anwMs * 100 }))
+        .sort((a, b) => b.pct - a.pct);
+    }
+
     // ─── Übersicht ────────────────────────────────────────────────────────────
     function renderOverview() {
       // Gesamtsummen
