@@ -4,6 +4,19 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [Unreleased]
+
+### Geändert
+
+- **Dashboard-Übersicht: Korrelation durch Tätigkeits-Anteile ersetzt**
+  (`dashboard-app.js`): Statt der personenübergreifenden Pearson-Korrelation zeigt die
+  Übersicht jetzt zwei club-weite Kennzahlen: (A) prozentualer Anteil jeder Tätigkeit an
+  der geleisteten Arbeit (ohne Anwesenheit, Summe 100%) und (B) je anwesenheitspflichtiger
+  Tätigkeit (Wachdienst/Sanitätsdienst/Helfer) deren Anteil an der Anwesenheit. Neue reine
+  Funktionen `activityShares` und `attendanceCoverage`.
+
+---
+
 ## [1.4.1a] – 2026-05-31
 
 ### Geändert
