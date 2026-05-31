@@ -54,7 +54,10 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
     function _buildCfgMap(types) {
       types.forEach((t, i) => {
         const c = COLOR_PALETTE[t.color] || COLOR_PALETTE[COLOR_FALLBACK[i % 5]];
-        CFG_TYPE_MAP[t.logType] = { label: t.label, main: c.main, dim: c.dim, order: i };
+        CFG_TYPE_MAP[t.logType] = {
+          label: t.label, main: c.main, dim: c.dim, order: i,
+          requiresAnwesenheit: Array.isArray(t.autoStartKeys) && t.autoStartKeys.includes('anwesenheit'),
+        };
       });
     }
     try {
@@ -64,6 +67,12 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
     if (Object.keys(CFG_TYPE_MAP).length === 0 &&
         typeof CONFIG !== 'undefined' && Array.isArray(CONFIG?.types)) {
       _buildCfgMap(CONFIG.types.filter(t => !t.disabled));
+    }
+    // Fallback: wenn die Typ-Konfig keine autoStartKeys liefert, gelten diese Typen als anwesenheitspflichtig
+    if (!Object.values(CFG_TYPE_MAP).some(c => c.requiresAnwesenheit)) {
+      for (const lt of ['wachdienst', 'sanitaetsdienst', 'helfer']) {
+        if (CFG_TYPE_MAP[lt]) CFG_TYPE_MAP[lt].requiresAnwesenheit = true;
+      }
     }
 
     function buildTypeList(typeTotals) {
@@ -81,7 +90,10 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       sorted.forEach((lt, i) => {
         const cfg = CFG_TYPE_MAP[lt];
         const c   = cfg || COLOR_PALETTE[COLOR_FALLBACK[i % 5]];
-        T_INFO[lt] = { label: cfg?.label || KNOWN_LABELS[lt] || lt, main: c.main, dim: c.dim };
+        T_INFO[lt] = {
+          label: cfg?.label || KNOWN_LABELS[lt] || lt, main: c.main, dim: c.dim,
+          requiresAnwesenheit: !!cfg?.requiresAnwesenheit,
+        };
       });
     }
 
