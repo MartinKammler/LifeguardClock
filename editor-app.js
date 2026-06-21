@@ -964,6 +964,16 @@ function syncUndoButtons() {
 // ─── Paar-Validierung ─────────────────────────────────────────────────────────
 function validatePairs(log) {
   const issues = new Set();
+  // Heute noch laufende Stempelungen (aktueller logischer Tag, Tagesgrenze CONFIG.dayBoundaryHour)
+  // sind legitim offen — die Person ist noch im Dienst. Sie dürfen weder als Issue gezählt werden
+  // noch das Speichern blockieren. Offene Positionen von Vortagen (vergessenes Ausstempeln) bleiben Fehler.
+  const DAY_BOUNDARY = (typeof CONFIG !== 'undefined' && CONFIG?.dayBoundaryHour) ?? 4;
+  const logicalDay = (isoTs) => {
+    const d = new Date(isoTs);
+    if (d.getHours() < DAY_BOUNDARY) d.setDate(d.getDate() - 1);
+    return d.toISOString().slice(0, 10);
+  };
+  const todayLogical = logicalDay(new Date().toISOString());
   const groups = {};
   for (const e of log) {
     if (e.deleted) continue;  // Tombstones nicht mitwerten — sonst False-Positives auf Live-Pairs
@@ -983,7 +993,8 @@ function validatePairs(log) {
         else openStart = null;
       }
     }
-    if (openStart) issues.add(openStart.id); // unclosed
+    // unclosed: nur werten, wenn nicht am aktuellen logischen Tag (heute legitim noch offen)
+    if (openStart && logicalDay(openStart.zeitstempel) !== todayLogical) issues.add(openStart.id);
   }
   return issues;
 }
@@ -1102,6 +1113,8 @@ function buildValidationIssues(enrichedEntries, typesConfig) {
     if (d.getHours() < DAY_BOUNDARY) d.setDate(d.getDate() - 1);
     return d.toISOString().slice(0, 10);
   }
+  // Heute noch laufende Stempelungen sind legitim offen — kein open-start-Issue dafür.
+  const todayLogical = logicalDay(new Date().toISOString());
   const groups = {};
   for (const e of enrichedEntries) {
     const k = `${e.nutzer}|||${e.typ}`;
@@ -1144,7 +1157,7 @@ function buildValidationIssues(enrichedEntries, typesConfig) {
         }
       }
     }
-    if (openStart) {
+    if (openStart && logicalDay(openStart.zeitstempel) !== todayLogical) {
       issues.push({ issueType: 'open-start', person: openStart.nutzer, logType: openStart.typ,
         logicalDate: logicalDay(openStart.zeitstempel), mainEntry: openStart,
         entries: [openStart], pifHref: openStart.pifHref, linked: [], skipped: false });

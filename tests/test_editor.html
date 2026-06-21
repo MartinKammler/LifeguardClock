@@ -97,6 +97,14 @@ function fmtMs(ms) {
 }
 function validatePairs(log) {
   const issues = new Set();
+  // Heute noch laufende Stempelungen (aktueller logischer Tag) sind legitim offen — 1:1 wie editor-app.js
+  const DAY_BOUNDARY = 4;
+  const logicalDay = (isoTs) => {
+    const d = new Date(isoTs);
+    if (d.getHours() < DAY_BOUNDARY) d.setDate(d.getDate() - 1);
+    return d.toISOString().slice(0, 10);
+  };
+  const todayLogical = logicalDay(new Date().toISOString());
   const groups = {};
   for (const e of log) {
     if (e.deleted) continue;  // Tombstones nicht mitwerten — 1:1 wie editor-app.js
@@ -116,7 +124,7 @@ function validatePairs(log) {
         else openStart = null;
       }
     }
-    if (openStart) issues.add(openStart.id);
+    if (openStart && logicalDay(openStart.zeitstempel) !== todayLogical) issues.add(openStart.id);
   }
   return issues;
 }
@@ -315,6 +323,8 @@ function buildValidationIssues(enrichedEntries, typesConfig) {
     if (d.getHours() < DAY_BOUNDARY) d.setDate(d.getDate() - 1);
     return d.toISOString().slice(0, 10);
   }
+  // Heute noch laufende Stempelungen sind legitim offen — kein open-start-Issue dafür.
+  const todayLogical = logicalDay(new Date().toISOString());
   const groups = {};
   for (const e of enrichedEntries) {
     const k = `${e.nutzer}|||${e.typ}`;
@@ -349,7 +359,7 @@ function buildValidationIssues(enrichedEntries, typesConfig) {
         }
       }
     }
-    if (openStart) {
+    if (openStart && logicalDay(openStart.zeitstempel) !== todayLogical) {
       issues.push({ issueType: 'open-start', person: openStart.nutzer, logType: openStart.typ,
         logicalDate: logicalDay(openStart.zeitstempel), mainEntry: openStart,
         entries: [openStart], pifHref: openStart.pifHref, linked: [], skipped: false });
@@ -558,6 +568,33 @@ const wrongOrder = validatePairs([
 ]);
 ok('Stop vor Start in Zeit: Stop ohne Start → Issue', wrongOrder.has(71));
 ok('Stop vor Start in Zeit: Start ohne Stop → Issue', wrongOrder.has(70));
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Suite 5b – validatePairs: heute legitim offene Stempelung
+// ═══════════════════════════════════════════════════════════════════════════════
+suite('Suite 5b – validatePairs: heutige offene Stempelung');
+// Zeitstempel relativ zur tatsächlichen Laufzeit (Tagesgrenze 4 Uhr):
+const NOW_ISO  = new Date().toISOString();                              // aktueller logischer Tag
+const PAST_ISO = new Date(Date.now() - 48 * 3600 * 1000).toISOString(); // sicher ein Vortag
+
+// Heute eingestempelt, noch im Dienst (kein Stop) → kein Issue
+eq('Heute offener Start → kein Issue (legitim im Dienst)', 0, validatePairs([
+  makeEntry(80,'Heute','wachstunde_ehrenamtlich','start', NOW_ISO),
+]).size);
+
+// Vortag offen (vergessenes Ausstempeln) → bleibt Issue
+const pastOpen = validatePairs([
+  makeEntry(81,'Gestern','wachstunde_ehrenamtlich','start', PAST_ISO),
+]);
+eq('Vortag offener Start → 1 Issue (vergessenes Ausstempeln)', 1, pastOpen.size);
+ok('Vortag offener Start → ID markiert', pastOpen.has(81));
+
+// Kern des Bugfixes: Vortags-Korrektur darf nicht blockiert werden, nur weil heute jemand offen ist
+eq('Heute offen + Vortags-Paar → kein Blocker (Save erlaubt)', 0, validatePairs([
+  makeEntry(82,'A','anwesenheit',            'start', PAST_ISO),
+  makeEntry(83,'A','anwesenheit',            'stop',  new Date(Date.now() - 44 * 3600 * 1000).toISOString(), H4),
+  makeEntry(84,'A','wachstunde_ehrenamtlich','start', NOW_ISO),
+]).size);
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // Suite 6 – findPairedStart
@@ -857,6 +894,19 @@ eq('open-start: person', 'Uwe', osIssues[0]?.person);
 eq('open-start: logType', 'wachdienst', osIssues[0]?.logType);
 eq('open-start: mainEntry.id', 's1', osIssues[0]?.mainEntry?.id);
 eq('open-start: pifHref', '/p.json', osIssues[0]?.pifHref);
+
+// open-start am aktuellen logischen Tag → kein Issue (heute legitim noch im Dienst)
+const osToday = buildValidationIssues([
+  makeE('today1','Uwe','wachdienst','start', new Date().toISOString()),
+], []);
+eq('open-start heute → 0 Issues (legitim offen)', 0, osToday.length);
+
+// open-start am Vortag → bleibt Issue (vergessenes Ausstempeln)
+const osPast = buildValidationIssues([
+  makeE('past1','Uwe','wachdienst','start', new Date(Date.now() - 48 * 3600 * 1000).toISOString()),
+], []);
+eq('open-start Vortag → 1 Issue', 1, osPast.length);
+eq('open-start Vortag: issueType', 'open-start', osPast[0]?.issueType);
 
 // orphan-stop
 const orphanIssues = buildValidationIssues([
