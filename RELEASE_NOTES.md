@@ -1,54 +1,63 @@
-# Release Notes – LifeguardClock v1.4.2
+# Release Notes – LifeguardClock v1.4.3
 
-## Dashboard: aussagekräftige Tätigkeits-Anteile statt Korrelation
+## Zwei praxisnahe Korrekturen: Editor-Nachträge trotz laufender Dienste & sichtbare Zwangspause
 
 ---
 
-Die Übersicht im Dashboard zeigte bisher eine personenübergreifende
-Pearson-Korrelation („Anwesenheit ↔ Typ"). Auf dem aggregierten Gesamt-Dashboard war
-das wenig aussagekräftig. Ersetzt durch zwei verständliche, club-weite Kennzahlen.
-Keine Konfigurationsänderung nötig.
+Dieses Patch-Release behebt zwei Punkte aus dem Tagesbetrieb. Keine Konfigurationsänderung
+nötig.
 
 ## Was neu ist
 
-### 1) Tätigkeits-Anteile (ohne Anwesenheit)
+### 1) Editor: Vortage korrigieren, während heute jemand im Dienst ist
 
-Wieviel Prozent der **geleisteten Arbeit** entfällt auf jede Tätigkeit. Anwesenheit ist
-die Klammer und zählt nicht als eigene Scheibe — die echten Tätigkeiten (Wachdienst,
-Sanitätsdienst, Helfer, Ausbildung, Verwaltung) summieren sich zu **100%**.
+Bisher wurde eine **heute noch laufende** Stempelung (jemand ist eingestempelt und macht
+gerade z. B. Wachdienst) als „fehlende Stempelposition" gewertet. Faktisch korrekt – aber
+sie blockierte das Korrigieren oder Nachtragen von Positionen der **Vortage**.
 
-Beispiel: „Wachdienst 60% · Sanitätsdienst 25% · Helfer 15%".
+Ab v1.4.3 gelten am **aktuellen logischen Tag** noch offene Stempelungen als legitim
+(Tagesgrenze `CONFIG.dayBoundaryHour`, Default 4 Uhr – Nachtwachen über Mitternacht sind
+mit abgedeckt):
 
-### 2) Anteil an der Anwesenheit
+- Sie erscheinen **nicht** mehr als `open-start`-Issue im „Alle prüfen"-Panel.
+- Sie **blockieren nicht** mehr das Speichern.
 
-Für jede **anwesenheitspflichtige** Tätigkeit (Wachdienst, Sanitätsdienst, Helfer): wie
-viel Prozent der Anwesenheit damit gefüllt wurde — `Tätigkeits-Stunden / Anwesenheit ×
-100`. Zeigt, wie produktiv die Präsenzzeit genutzt wurde.
+Offene Positionen von **Vortagen** (vergessenes Ausstempeln) bleiben weiterhin als Fehler
+sichtbar und blockierend – das sind ja die echten Fälle.
 
-Hinweise:
-- Die Balkenbreite ist auf 100% gedeckelt, die **Zahl kann über 100%** liegen, wenn mehrere
-  Dienste parallel zur selben Anwesenheit laufen.
-- „Anwesenheitspflichtig" wird aus der Typ-Konfiguration abgeleitet (`autoStartKeys`
-  enthält `anwesenheit`); ohne Cloud-Typkonfig greift ein Fallback für
-  Wachdienst/Sanitätsdienst/Helfer.
+### 2) Stempeluhr: Zwangspause klar sichtbar statt „verschwundenem" Button
 
-Beide Kennzahlen sind **club-weit** (über alle Personen und den geladenen Zeitraum) und
-brauchen — anders als die alte Korrelation — keine Mindest-Personenzahl. Die
-„% der Anwesenheit"-Karten in der **Personen-Detailansicht** bleiben unverändert.
+Nach Ablauf des 2-Stunden-Limits (Typen mit `cooldownMs`, z. B. Wachdienst) wirkte die
+30-minütige Pflichtpause wie ein Bug: Die Kachel klappte ein, rutschte in die Scroll-Liste,
+und der erklärende Hinweis war ausgeblendet – viele dachten an einen Fehler.
+
+Ab v1.4.3 bleibt die Kachel während der Pause **sichtbar gepinnt und ausgeklappt** und zeigt
+deutlich:
+
+> ⏸ **Zwangspause bis HH:MM Uhr**
+
+Kein Countdown – nur die Endzeit. Nach Ablauf wird der Button automatisch wieder freigegeben.
+
+> **Tipp:** Die Pausendauer (z. B. 30 → 15 Minuten) lässt sich rein über das Admin-UI
+> einstellen: *Typen → Wachdienst → Feld „Cooldown" (Minuten) → Typen speichern*. Die Pause
+> entsteht nur beim automatischen 2h-Stopp – „Neue Schicht"/Verlängern oder manuelles
+> Beenden lösen keine Pause aus.
 
 ## Service Worker
 
-`CACHE_NAME` wird automatisch aus `APP_VERSION` abgeleitet: `lgc-shell-v1.4.2`. Beim
+`CACHE_NAME` wird automatisch aus `APP_VERSION` abgeleitet: `lgc-shell-v1.4.3`. Beim
 nächsten Laden aktualisiert sich die PWA.
 
 ## Update / Migration
 
 - Keine Konfigurationsänderung nötig.
-- Betrifft nur das **Dashboard** (Auswertung); Stempeluhr/Editor unverändert.
+- Betrifft **Editor** (Validierung/Speichern) und **Stempeluhr** (Pausen-Anzeige);
+  Dashboard unverändert.
 
 ## Bekannte Einschränkungen
 
-- Die Quoten in „Anteil an der Anwesenheit" können > 100% sein (parallele Dienste) — das
-  ist fachlich korrekt, aber erklärungsbedürftig.
-- Echte zeitliche Überdeckung (Intervall-Vereinigung) wird nicht berechnet; die Kennzahlen
-  beruhen auf aggregierten Stundensummen.
+- Die Erkennung „heutiger logischer Tag" nutzt die bestehende `logicalDay`-Hilfsfunktion,
+  die lokale Zeit und UTC mischt; nahe Mitternacht UTC ist ein theoretischer Off-by-one
+  möglich. Für Tagesstempel im Badbetrieb praktisch irrelevant; als separater Punkt notiert.
+- Die Pausen-Endzeit wird ohne Countdown angezeigt; die verbleibende Dauer ist nicht live
+  sichtbar.

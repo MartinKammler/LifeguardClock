@@ -4,6 +4,30 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.4.3] – 2026-06-21
+
+### Behoben
+
+- **Editor: heute laufende Stempelungen blockieren nicht mehr** (`editor-app.js`):
+  Eine am aktuellen logischen Tag (Tagesgrenze `CONFIG.dayBoundaryHour`, Default 4 Uhr)
+  noch offene Stempelung ist legitim – die Person ist noch im Dienst. Solche Positionen
+  werden weder im „Alle prüfen"-Panel (`buildValidationIssues`) als `open-start`-Issue
+  gelistet noch vom Speicher-Gate (`validatePairs`) blockiert. Dadurch lassen sich Vortage
+  korrigieren/nachtragen, während heute jemand eingestempelt ist. Offene Positionen von
+  Vortagen (vergessenes Ausstempeln) bleiben weiterhin Fehler.
+
+### Geändert
+
+- **Stempeluhr: Zwangspause sichtbar statt verschwundener Button** (`lifeguardclock.js`):
+  Nach dem 2h-Auto-Stop eines Typs mit `cooldownMs` (z. B. Wachdienst) bleibt die Kachel
+  während der Pflichtpause sichtbar gepinnt und ausgeklappt und zeigt
+  „Zwangspause bis HH:MM Uhr" (ohne Countdown). Vorher klappte die Kachel ein, wanderte in
+  die Scroll-Liste und der Hinweis war im Compact-Modus ausgeblendet – das wirkte wie ein
+  Bug. Nach Ablauf der Pause wird der Button automatisch wieder freigegeben
+  (`updateTimerNotices`).
+
+---
+
 ## [1.4.2] – 2026-05-31
 
 ### Geändert
