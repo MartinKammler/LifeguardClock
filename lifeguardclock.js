@@ -1276,8 +1276,8 @@ function syncDashboard() {
         notice.textContent = zf ? `Nur ${zf.start}\u2013${zf.end} Uhr m\u00f6glich` : 'Heute nicht verf\u00fcgbar';
         notice.classList.add('visible');
       } else if (inCooldown) {
-        const remMs = new Date(cooldownUntil) - Date.now();
-        notice.textContent = `Pflichtpause \u2013 noch ${fmtDuration(remMs)}`;
+        const until = new Date(cooldownUntil);
+        notice.textContent = `Zwangspause bis ${pad(until.getHours())}:${pad(until.getMinutes())} Uhr`;
         notice.classList.add('urgent', 'visible');
       } else {
         notice.classList.remove('visible', 'urgent');
@@ -1299,7 +1299,11 @@ function syncDashboard() {
       const group = document.getElementById(`group-${type.key}`);
       if (!group) return;
       const isActive       = !!state[type.key];
-      const shouldBePinned = isActive || (!anyActive && type.pinned);
+      // Zwangspause: Kachel sichtbar gepinnt + ausgeklappt lassen, damit "Zwangspause bis HH:MM Uhr"
+      // klar erkennbar ist und nicht wie ein verschwundener Button wirkt.
+      const cdUntil        = state.cooldown?.[type.key];
+      const inCd           = !!(cdUntil && new Date(cdUntil) > new Date());
+      const shouldBePinned = isActive || inCd || (!anyActive && type.pinned);
       group.classList.toggle('compact', !shouldBePinned && !isActive);
       (shouldBePinned ? pinnedEl : scrollEl).appendChild(group);
     });
@@ -1310,6 +1314,7 @@ function syncDashboard() {
 function updateTimerNotices() {
   if (!currentUser) return;
   const state = getUserState(currentUser.id);
+  let cooldownExpired = false;
 
   TYPES.forEach(type => {
     const { key } = type;
@@ -1317,11 +1322,16 @@ function updateTimerNotices() {
     const countEl = document.getElementById(`timer-count-${key}`);
     const notice  = document.getElementById(`notice-${key}`);
 
-    // Cooldown-Countdown im Notice-Bereich live aktualisieren
+    // Der "Zwangspause bis HH:MM Uhr"-Hinweis ist statisch (in syncDashboard gesetzt) \u2013
+    // hier nur erkennen, wenn die Pause abgelaufen ist, um den Button einmalig wieder
+    // freizugeben. Erkennung am noch gerenderten Pause-Icon, damit eine Zeitfenster-Sperre
+    // (gleiche disabled-Optik, aber \u25b6-Icon) keine Endlos-Re-Syncs ausl\u00f6st.
     const cooldownUntil = state.cooldown?.[key];
-    if (cooldownUntil && new Date(cooldownUntil) > new Date() && notice?.classList.contains('visible')) {
-      const remMs = new Date(cooldownUntil) - Date.now();
-      notice.textContent = `Pflichtpause \u2013 noch ${fmtDuration(remMs)}`;
+    if (cooldownUntil && new Date(cooldownUntil) <= new Date()) {
+      const startBtn = document.getElementById(`start-${key}`);
+      if (startBtn?.disabled && startBtn.querySelector('.btn-icon')?.textContent === '\u23f8') {
+        cooldownExpired = true;
+      }
     }
 
     if (!timerEl) return; // Typ hat kein maxDurationMs
@@ -1344,6 +1354,9 @@ function updateTimerNotices() {
     timerEl.classList.toggle('urgent', urgent);
     timerEl.classList.add('visible');
   });
+
+  // Abgelaufene Zwangspause(n): Button wieder freigeben + Kachel aus Pinned lösen.
+  if (cooldownExpired) syncDashboard();
 }
 
 function handleAction(key, action) {
