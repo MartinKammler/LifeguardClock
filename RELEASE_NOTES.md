@@ -1,63 +1,61 @@
-# Release Notes – LifeguardClock v1.4.3
+# Release Notes – LifeguardClock v1.4.4
 
-## Zwei praxisnahe Korrekturen: Editor-Nachträge trotz laufender Dienste & sichtbare Zwangspause
+## Neue Dashboard-Timeline + saubere Auto-Markierung beim Editieren
 
 ---
 
-Dieses Patch-Release behebt zwei Punkte aus dem Tagesbetrieb. Keine Konfigurationsänderung
-nötig.
+Dieses Release bringt eine neue Auswertungsansicht im Dashboard und behebt eine
+Unstimmigkeit beim Bearbeiten automatischer Einträge im Editor. Keine
+Konfigurationsänderung nötig.
 
 ## Was neu ist
 
-### 1) Editor: Vortage korrigieren, während heute jemand im Dienst ist
+### 1) Dashboard: Timeline-Tab (Tages-Gantt für alle Personen)
 
-Bisher wurde eine **heute noch laufende** Stempelung (jemand ist eingestempelt und macht
-gerade z. B. Wachdienst) als „fehlende Stempelposition" gewertet. Faktisch korrekt – aber
-sie blockierte das Korrigieren oder Nachtragen von Positionen der **Vortage**.
+Neuer Tab **„Timeline"** im Dashboard. Er zeigt für **einen Tag** alle Personen
+gleichzeitig als **Gantt-Balken auf einer Tageszeit-Achse** – also nicht nur „wie viele
+Stunden", sondern **wann** wer welche Tätigkeit gemacht hat.
 
-Ab v1.4.3 gelten am **aktuellen logischen Tag** noch offene Stempelungen als legitim
-(Tagesgrenze `CONFIG.dayBoundaryHour`, Default 4 Uhr – Nachtwachen über Mitternacht sind
-mit abgedeckt):
+- **Eine Zeile pro Person**, sortiert nach der ersten Aktivität des Tages.
+- **Anwesenheit** als blasser Hintergrund-Balken über die Präsenzzeit; die echten
+  **Tätigkeiten** (Wachdienst, Sanitätsdienst, Helfer, Ausbildung, Verwaltung) liegen als
+  kräftige farbige Segmente darauf.
+- **Stunden-Achse** dynamisch von der ersten bis zur letzten Aktivität des Tages, auf
+  volle Stunde gerundet.
+- **Vor/Zurück-Navigation** wie in der Tage-Ansicht.
+- **Tooltip** je Balken: Person · Tätigkeit · Uhrzeit von–bis · Dauer.
 
-- Sie erscheinen **nicht** mehr als `open-start`-Issue im „Alle prüfen"-Panel.
-- Sie **blockieren nicht** mehr das Speichern.
+Intern liefert `buildDB` jetzt zusätzlich `DB.intervals`; die reinen Funktionen
+`timelineAxis` und `sortPersonsByFirstActivity` sind mit Tests abgedeckt.
 
-Offene Positionen von **Vortagen** (vergessenes Ausstempeln) bleiben weiterhin als Fehler
-sichtbar und blockierend – das sind ja die echten Fälle.
+### 2) Editor: handeditierter Auto-Eintrag wird als bearbeitet markiert
 
-### 2) Stempeluhr: Zwangspause klar sichtbar statt „verschwundenem" Button
+Automatische Ausstempelungen tragen ein `auto`-Tag. Bisher blieb dieses Tag beim
+Bearbeiten in der Tabelle unverändert – ein von Hand korrigierter Auto-Stop behielt das
+schlichte **„Auto"-Badge** und tauchte weiter als **„Auto-Stop prüfen"** in der
+Validierung auf.
 
-Nach Ablauf des 2-Stunden-Limits (Typen mit `cooldownMs`, z. B. Wachdienst) wirkte die
-30-minütige Pflichtpause wie ein Bug: Die Kachel klappte ein, rutschte in die Scroll-Liste,
-und der erklärende Hinweis war ausgeblendet – viele dachten an einen Fehler.
-
-Ab v1.4.3 bleibt die Kachel während der Pause **sichtbar gepinnt und ausgeklappt** und zeigt
-deutlich:
-
-> ⏸ **Zwangspause bis HH:MM Uhr**
-
-Kein Countdown – nur die Endzeit. Nach Ablauf wird der Button automatisch wieder freigegeben.
-
-> **Tipp:** Die Pausendauer (z. B. 30 → 15 Minuten) lässt sich rein über das Admin-UI
-> einstellen: *Typen → Wachdienst → Feld „Cooldown" (Minuten) → Typen speichern*. Die Pause
-> entsteht nur beim automatischen 2h-Stopp – „Neue Schicht"/Verlängern oder manuelles
-> Beenden lösen keine Pause aus.
+Ab v1.4.4 setzt das Editieren eines `auto`-Eintrags `confirmed:true` + `editedAt`
+(`auto`/`autoReason` bleiben als Historie erhalten) – konsistent zum Validierungs-Panel.
+Das Badge wird **„Auto ✓"**, und der Eintrag fällt aus der Auto-Stop-Prüfschleife.
 
 ## Service Worker
 
-`CACHE_NAME` wird automatisch aus `APP_VERSION` abgeleitet: `lgc-shell-v1.4.3`. Beim
-nächsten Laden aktualisiert sich die PWA.
+`CACHE_NAME` wird automatisch aus `APP_VERSION` abgeleitet: `lgc-shell-v1.4.4`. Beim
+nächsten Laden aktualisiert sich die PWA (ggf. zweimal neu laden, bis der neue Service
+Worker greift).
 
 ## Update / Migration
 
 - Keine Konfigurationsänderung nötig.
-- Betrifft **Editor** (Validierung/Speichern) und **Stempeluhr** (Pausen-Anzeige);
-  Dashboard unverändert.
+- Betrifft **Dashboard** (neue Ansicht) und **Editor** (Auto-Markierung); Stempeluhr
+  unverändert.
 
 ## Bekannte Einschränkungen
 
-- Die Erkennung „heutiger logischer Tag" nutzt die bestehende `logicalDay`-Hilfsfunktion,
-  die lokale Zeit und UTC mischt; nahe Mitternacht UTC ist ein theoretischer Off-by-one
-  möglich. Für Tagesstempel im Badbetrieb praktisch irrelevant; als separater Punkt notiert.
-- Die Pausen-Endzeit wird ohne Countdown angezeigt; die verbleibende Dauer ist nicht live
-  sichtbar.
+- Die Timeline zeigt nur Tage mit abgeschlossener Arbeit; ein Tag mit ausschließlich noch
+  offener Stempelung erscheint nicht in der Tagesnavigation.
+- Die Pausen-Endzeit der Zwangspause (v1.4.3) wird weiterhin ohne Live-Countdown
+  angezeigt.
+- Der Editor-Pfad `saveEdit` ist DOM-gebunden und durch die Headless-Tests nicht direkt
+  abgedeckt (verifiziert per Code-Review + Regressionslauf).

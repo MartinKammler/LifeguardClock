@@ -4,7 +4,7 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
-## [Unreleased]
+## [1.4.4] – 2026-06-24
 
 ### Hinzugefügt
 
@@ -14,6 +14,16 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
   kräftige farbige Segmente; Tooltip mit Person · Typ · Uhrzeit · Dauer. Neue reine
   Funktionen `timelineAxis` und `sortPersonsByFirstActivity`; `buildDB` liefert zusätzlich
   `DB.intervals`.
+
+### Behoben
+
+- **Editor: handeditierter Auto-Eintrag wird als bearbeitet markiert** (`editor-app.js`):
+  Beim Inline-Bearbeiten eines automatischen Eintrags (`saveEdit`) blieben `auto`/
+  `autoReason`/`confirmed` bisher unangetastet — der Eintrag behielt das schlichte
+  „Auto"-Badge und tauchte weiter als „Auto-Stop prüfen" in der Validierung auf. Jetzt
+  werden bei `auto`-Einträgen `confirmed:true` + `editedAt` gesetzt (`auto`/`autoReason`
+  bleiben als Historie), konsistent zum Validierungs-Panel. Badge wird „Auto ✓", der
+  Eintrag fällt aus der Auto-Stop-Prüfschleife.
 
 ---
 
