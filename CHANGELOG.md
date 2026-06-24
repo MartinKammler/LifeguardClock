@@ -4,6 +4,19 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [Unreleased]
+
+### Hinzugefügt
+
+- **Dashboard: Timeline-Tab** (`dashboard.html`, `dashboard-app.js`): Neue Ansicht, die
+  für einen navigierbaren Tag alle Personen gleichzeitig als Gantt-Balken auf einer
+  Tageszeit-Achse zeigt. Anwesenheit als blasser Hintergrund-Balken, Tätigkeiten als
+  kräftige farbige Segmente; Tooltip mit Person · Typ · Uhrzeit · Dauer. Neue reine
+  Funktionen `timelineAxis` und `sortPersonsByFirstActivity`; `buildDB` liefert zusätzlich
+  `DB.intervals`.
+
+---
+
 ## [1.4.3] – 2026-06-21
 
 ### Behoben

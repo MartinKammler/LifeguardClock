@@ -110,6 +110,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
     let DB = null;          // parsed data model
     let dayIdx  = 0;
     let weekIdx = 0;
+    let tlDayIdx = 0;
     let activePerson = null;
 
     // ─── Hilfsfunktionen ─────────────────────────────────────────────────────
@@ -261,6 +262,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       DB = buildDB(entries);
       buildTypeList(DB.typeTotals);
       dayIdx  = DB.days.length - 1;
+      tlDayIdx = DB.days.length - 1;
       weekIdx = DB.weeks.length - 1;
       activePerson = DB.persons[0] ?? null;
       document.getElementById('file-badge').textContent = `${entries.length} Dateien`;
@@ -303,6 +305,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       const personSet = new Set();
       const typeTotals = {};   // logType → Gesamtdauer aller Daten
       let ignoredOrphanStops = 0;
+      const intervals = {};   // intervals[day] = [{person, typ, start, end, open}]
 
       // Alle Quellen pro Tag zusammenführen bevor gepaart wird –
       // Start kann aus Gerätedatei stammen, Stop aus PIF (oder umgekehrt)
@@ -344,6 +347,12 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
                     if (!by[startDay][p]) by[startDay][p] = {};
                     by[startDay][p][t] = (by[startDay][p][t] || 0) + durMs;
                     typeTotals[t] = (typeTotals[t] || 0) + durMs;
+                    (intervals[startDay] ??= []).push({
+                      person: p, typ: t,
+                      start: new Date(startTs).getTime(),
+                      end:   new Date(e.zeitstempel).getTime(),
+                      open:  false,
+                    });
                     continue;
                   }
                 }
@@ -360,9 +369,22 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
                 if (!by[day][p]) by[day][p] = {};
                 by[day][p][t] = (by[day][p][t] || 0) + durMs;
                 typeTotals[t] = (typeTotals[t] || 0) + durMs;
+                (intervals[day] ??= []).push({
+                  person: p, typ: t,
+                  start: new Date(openStart.zeitstempel).getTime(),
+                  end:   new Date(e.zeitstempel).getTime(),
+                  open:  false,
+                });
               }
               openStart = null;
             }
+          }
+          if (openStart) {
+            (intervals[day] ??= []).push({
+              person: p, typ: t,
+              start: new Date(openStart.zeitstempel).getTime(),
+              end: null, open: true,
+            });
           }
         }
       }
@@ -379,17 +401,18 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       }
       const weeks = Object.keys(weekMap).sort();
 
-      return { by, days, persons, weekMap, weeks, typeTotals, ignoredOrphanStops };
+      return { by, days, persons, weekMap, weeks, typeTotals, ignoredOrphanStops, intervals };
     }
 
     // ─── Alle Tabs neu rendern ────────────────────────────────────────────────
     function renderAll() {
-      ['overview','days','weeks','persons','export'].forEach(t => {
+      ['overview','days','timeline','weeks','persons','export'].forEach(t => {
         document.getElementById(`${t}-empty`).style.display = 'none';
         document.getElementById(`${t}-data`).style.display  = '';
       });
       renderOverview();
       renderDay();
+      renderTimeline();
       renderWeek();
       renderPersonFilter();
       renderPersonDetail();
@@ -410,6 +433,28 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
         .filter(t => requiresAnw(t) && (totals[t] || 0) > 0)
         .map(t => ({ type: t, pct: (totals[t] || 0) / anwMs * 100 }))
         .sort((a, b) => b.pct - a.pct);
+    }
+    function timelineAxis(intervals) {
+      if (!Array.isArray(intervals) || intervals.length === 0) return null;
+      const HOUR = 3600000;
+      let min = Infinity, max = -Infinity;
+      for (const iv of intervals) {
+        if (iv.start < min) min = iv.start;
+        const end = iv.open ? iv.start : iv.end;
+        if (end > max) max = end;
+      }
+      return { minMs: Math.floor(min / HOUR) * HOUR, maxMs: Math.ceil(max / HOUR) * HOUR };
+    }
+    function sortPersonsByFirstActivity(intervals) {
+      const first = new Map();
+      for (const iv of intervals) {
+        const cur = first.get(iv.person);
+        if (cur === undefined || iv.start < cur) first.set(iv.person, iv.start);
+      }
+      return [...first.keys()].sort((a, b) => {
+        const fa = first.get(a), fb = first.get(b);
+        return fa !== fb ? fa - fb : a.localeCompare(b);
+      });
     }
 
     // ─── Übersicht ────────────────────────────────────────────────────────────
@@ -607,6 +652,71 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
 
     document.getElementById('day-prev').addEventListener('click', () => { dayIdx--; renderDay(); });
     document.getElementById('day-next').addEventListener('click', () => { dayIdx++; renderDay(); });
+
+    // ─── Timeline (Tages-Gantt) ────────────────────────────────────────────────
+    function renderTimeline() {
+      if (!DB || DB.days.length === 0) return;
+      if (tlDayIdx < 0) tlDayIdx = 0;
+      if (tlDayIdx > DB.days.length - 1) tlDayIdx = DB.days.length - 1;
+      const day = DB.days[tlDayIdx];
+      document.getElementById('tl-label-main').textContent = fmtDateLong(day);
+      document.getElementById('tl-label-sub').textContent  = `Tag ${tlDayIdx+1} von ${DB.days.length}`;
+      document.getElementById('tl-prev').disabled = tlDayIdx === 0;
+      document.getElementById('tl-next').disabled = tlDayIdx === DB.days.length - 1;
+
+      const view = document.getElementById('tl-view');
+      const intervals = (DB.intervals && DB.intervals[day]) || [];
+      const axis = timelineAxis(intervals);
+      if (!axis) { view.innerHTML = '<div class="dtl-empty">Keine Einträge für diesen Tag</div>'; return; }
+      const { minMs, maxMs } = axis;
+      const range = (maxMs - minMs) || 3600000;
+      const HOUR = 3600000;
+      const fmtClock = ms => new Date(ms).toLocaleTimeString('de-DE', { hour:'2-digit', minute:'2-digit' });
+
+      const usedTypes = new Set(intervals.map(iv => iv.typ));
+      const legendHtml = '<div class="dtl-legend">' +
+        TYPES.filter(t => usedTypes.has(t)).map(t =>
+          `<div class="dtl-legend-item"><span class="dtl-legend-dot" style="background:${(T_INFO[t]||{main:'#888'}).main}"></span>${escHtml(T_INFO[t]?.label||t)}</div>`
+        ).join('') + '</div>';
+
+      let axisHtml = '<div class="dtl-axis">';
+      for (let t = minMs; t <= maxMs; t += HOUR) {
+        const left = ((t - minMs) / range * 100).toFixed(2);
+        axisHtml += `<span class="dtl-tick" style="left:${left}%">${fmtClock(t)}</span>`;
+      }
+      axisHtml += '</div>';
+
+      const persons = sortPersonsByFirstActivity(intervals);
+      let rowsHtml = '';
+      for (const person of persons) {
+        // Anwesenheit zuerst (Hintergrund), Tätigkeiten danach (darüber)
+        const pIvs = intervals.filter(iv => iv.person === person)
+          .sort((a, b) => (a.typ === 'anwesenheit' ? 0 : 1) - (b.typ === 'anwesenheit' ? 0 : 1));
+        let segs = '';
+        for (const iv of pIvs) {
+          const start = iv.start;
+          const end   = iv.open ? maxMs : iv.end;
+          const left  = ((start - minMs) / range * 100).toFixed(2);
+          const width = (Math.max(0, end - start) / range * 100).toFixed(2);
+          const color = (T_INFO[iv.typ]||{main:'#888'}).main;
+          const cls   = iv.typ === 'anwesenheit' ? 'dtl-seg dtl-seg-anw'
+                      : iv.open ? 'dtl-seg dtl-seg-open' : 'dtl-seg';
+          const label = T_INFO[iv.typ]?.label || iv.typ;
+          const range2 = iv.open ? `${fmtClock(start)}–offen` : `${fmtClock(start)}–${fmtClock(end)} · ${fmtMs(end - start)}`;
+          segs += `<div class="${cls}" style="left:${left}%;width:${width}%;background:${color}"
+            title="${escHtml(person)} · ${escHtml(label)} · ${range2}"></div>`;
+        }
+        rowsHtml += `<div class="dtl-row">
+          <div class="dtl-name" title="${escHtml(person)}">${escHtml(person)}</div>
+          <div class="dtl-track">${segs}</div>
+        </div>`;
+      }
+
+      view.innerHTML = legendHtml + axisHtml + `<div class="dtl-rows">${rowsHtml}</div>`;
+    }
+
+    document.getElementById('tl-prev').addEventListener('click', () => { tlDayIdx--; renderTimeline(); });
+    document.getElementById('tl-next').addEventListener('click', () => { tlDayIdx++; renderTimeline(); });
 
     // ─── Wochen ───────────────────────────────────────────────────────────────
     function renderWeek() {
@@ -891,6 +1001,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
         DB = buildDB(entries);
         buildTypeList(DB.typeTotals);
         dayIdx  = DB.days.length - 1;
+        tlDayIdx = DB.days.length - 1;
         weekIdx = DB.weeks.length - 1;
         activePerson = DB.persons[0] ?? null;
         document.getElementById('file-badge').textContent = `☁ ${hrefs.length} PIF-Datei${hrefs.length !== 1 ? 'en' : ''}`;
