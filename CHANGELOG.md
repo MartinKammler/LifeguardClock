@@ -4,6 +4,18 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [Unreleased]
+
+### Hinzugefügt
+
+- **Dashboard: Gemeinde-Bericht** (`dashboard.html`, `dashboard-app.js`): Neuer Tab
+  „Gemeinde" listet für einen wählbaren Von/Bis-Zeitraum die beteiligten Personen mit
+  Wachstunden, Sanitätsstunden und Summe (plus Gesamtzeile) auf — als druckbare Tabelle
+  („Als PDF" über den Druckdialog) und CSV-Download. Neue reine Funktionen `gemeindeReport`
+  und `fmtHoursDec`.
+
+---
+
 ## [1.4.4] – 2026-06-24
 
 ### Hinzugefügt
