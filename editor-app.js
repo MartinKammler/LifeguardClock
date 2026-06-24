@@ -1845,6 +1845,13 @@ function saveEdit(id) {
     const e = getEntryById(id);
     if (!e) return;
     e.nutzer = nutzer; e.typ = typ; e.aktion = aktion; e.zeitstempel = zeitstempel;
+    // Auto-Eintrag von Hand editiert → als bearbeitet/geprüft markieren.
+    // auto/autoReason bleiben als Historie erhalten; confirmed+editedAt markieren den
+    // Eingriff (Badge wird "Auto ✓") und nehmen den Eintrag aus der Auto-Stop-Prüfschleife.
+    if (e.auto) {
+      e.confirmed = true;
+      e.editedAt  = new Date().toISOString();
+    }
     if (aktion === 'stop') {
       const paired = findPairedStart(e);
       if (paired) {
