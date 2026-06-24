@@ -315,6 +315,21 @@
     .col-dim  { color: var(--text-3); font-size: 12px; }
     .no-data-row td { color: var(--text-3); text-align: center; padding: 28px !important; }
 
+    /* ── Timeline (Tages-Gantt) ─────────────────────────────── */
+    .dtl-legend { display:flex; flex-wrap:wrap; gap:14px; margin:4px 0 14px; }
+    .dtl-legend-item { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--text-2); }
+    .dtl-legend-dot { width:12px; height:12px; border-radius:3px; display:inline-block; }
+    .dtl-axis { position:relative; height:18px; margin-left:140px; border-bottom:1px solid var(--border); }
+    .dtl-tick { position:absolute; transform:translateX(-50%); font-size:11px; color:var(--text-3); top:0; white-space:nowrap; }
+    .dtl-rows { margin-top:6px; }
+    .dtl-row { display:flex; align-items:center; height:30px; }
+    .dtl-name { width:140px; flex:0 0 140px; font-size:13px; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding-right:8px; }
+    .dtl-track { position:relative; flex:1; height:22px; background:var(--bg3); border-radius:4px; }
+    .dtl-seg { position:absolute; top:3px; height:16px; border-radius:3px; opacity:0.95; }
+    .dtl-seg-anw { top:0; height:22px; opacity:0.18; border-radius:4px; }
+    .dtl-seg-open { opacity:0.5; background-image:repeating-linear-gradient(45deg, rgba(255,255,255,.35) 0 4px, transparent 4px 8px); }
+    .dtl-empty { padding:24px; text-align:center; color:var(--text-3); }
+
     /* ── Person filter ───────────────────────────────────────── */
     .person-filter { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
     .person-btn {
@@ -388,6 +403,7 @@
   <nav class="tabs">
     <button class="tab-btn active" data-tab="overview">&#x1F4CA; Übersicht</button>
     <button class="tab-btn" data-tab="days">&#x1F4C5; Tage</button>
+    <button class="tab-btn" data-tab="timeline">&#x23F1; Timeline</button>
     <button class="tab-btn" data-tab="weeks">&#x1F4C6; Wochen</button>
     <button class="tab-btn" data-tab="persons">&#x1F465; Personen</button>
     <button class="tab-btn" data-tab="export">&#x1F4BE; Export</button>
@@ -427,6 +443,25 @@
         <button class="nav-arrow" id="day-next">&#x203A;</button>
       </div>
       <div class="table-wrap" id="day-table"></div>
+    </div>
+  </section>
+
+  <!-- ── Timeline ───────────────────────────────────────────── -->
+  <section class="tab-panel" id="tab-timeline">
+    <div class="empty-state" id="timeline-empty">
+      <div class="empty-icon">&#x23F1;</div>
+      <div class="empty-title">Keine Daten geladen</div>
+    </div>
+    <div id="timeline-data" style="display:none">
+      <div class="nav-bar">
+        <button class="nav-arrow" id="tl-prev" disabled>&#x2039;</button>
+        <div class="nav-label">
+          <div class="nav-label-main" id="tl-label-main"></div>
+          <div class="nav-label-sub"  id="tl-label-sub"></div>
+        </div>
+        <button class="nav-arrow" id="tl-next">&#x203A;</button>
+      </div>
+      <div id="tl-view"></div>
     </div>
   </section>
 
