@@ -343,6 +343,17 @@ function timelineAxis(intervals) {
   }
   return { minMs: Math.floor(min / HOUR) * HOUR, maxMs: Math.ceil(max / HOUR) * HOUR };
 }
+function sortPersonsByFirstActivity(intervals) {
+  const first = new Map();
+  for (const iv of intervals) {
+    const cur = first.get(iv.person);
+    if (cur === undefined || iv.start < cur) first.set(iv.person, iv.start);
+  }
+  return [...first.keys()].sort((a, b) => {
+    const fa = first.get(a), fb = first.get(b);
+    return fa !== fb ? fa - fb : a.localeCompare(b);
+  });
+}
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // Suite 1 – fmtH (Stunden-Formatierung)
@@ -785,6 +796,28 @@ suite('Suite – timelineAxis');
   ]);
   eq('offenes Intervall: maxMs aus start', 10*HOUR, axOpen.maxMs);
   eq('offenes Intervall: minMs aus start', 10*HOUR, axOpen.minMs);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Suite – sortPersonsByFirstActivity
+// ═══════════════════════════════════════════════════════════════════════════════
+suite('Suite – sortPersonsByFirstActivity');
+{
+  const HOUR = 3600000;
+  const order = sortPersonsByFirstActivity([
+    { person:'Bea', typ:'x', start: 9*HOUR,  end:10*HOUR, open:false },
+    { person:'Ann', typ:'x', start: 11*HOUR, end:12*HOUR, open:false },
+    { person:'Bea', typ:'y', start: 8*HOUR,  end: 9*HOUR, open:false },
+  ]);
+  eq('Reihenfolge nach frühester Aktivität', ['Bea','Ann'], order);
+
+  const tie = sortPersonsByFirstActivity([
+    { person:'Zoe', typ:'x', start: 9*HOUR, end:10*HOUR, open:false },
+    { person:'Amy', typ:'x', start: 9*HOUR, end:10*HOUR, open:false },
+  ]);
+  eq('Gleichstand → alphabetisch', ['Amy','Zoe'], tie);
+
+  eq('leer → []', [], sortPersonsByFirstActivity([]));
 }
 
 render();

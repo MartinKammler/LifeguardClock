@@ -442,6 +442,17 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       }
       return { minMs: Math.floor(min / HOUR) * HOUR, maxMs: Math.ceil(max / HOUR) * HOUR };
     }
+    function sortPersonsByFirstActivity(intervals) {
+      const first = new Map();
+      for (const iv of intervals) {
+        const cur = first.get(iv.person);
+        if (cur === undefined || iv.start < cur) first.set(iv.person, iv.start);
+      }
+      return [...first.keys()].sort((a, b) => {
+        const fa = first.get(a), fb = first.get(b);
+        return fa !== fb ? fa - fb : a.localeCompare(b);
+      });
+    }
 
     // ─── Übersicht ────────────────────────────────────────────────────────────
     function renderOverview() {
