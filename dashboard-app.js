@@ -437,6 +437,28 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
     function fmtHoursDec(ms) {
       return ((ms || 0) / 3600000).toFixed(2).replace('.', ',');
     }
+    function gemeindeReport(by, vonDay, bisDay) {
+      const WACH = 'wachdienst', SANI = 'sanitaetsdienst';
+      const acc = {}; // person → { wachMs, saniMs }
+      if (by && typeof by === 'object' && vonDay <= bisDay) {
+        for (const [day, persons] of Object.entries(by)) {
+          if (day < vonDay || day > bisDay) continue;
+          for (const [person, pd] of Object.entries(persons)) {
+            if (!acc[person]) acc[person] = { wachMs: 0, saniMs: 0 };
+            acc[person].wachMs += pd[WACH] || 0;
+            acc[person].saniMs += pd[SANI] || 0;
+          }
+        }
+      }
+      const rows = Object.entries(acc)
+        .map(([person, v]) => ({ person, wachMs: v.wachMs, saniMs: v.saniMs, sumMs: v.wachMs + v.saniMs }))
+        .filter(r => r.sumMs > 0)
+        .sort((a, b) => a.person.localeCompare(b.person));
+      const totals = rows.reduce((t, r) => ({
+        wachMs: t.wachMs + r.wachMs, saniMs: t.saniMs + r.saniMs, sumMs: t.sumMs + r.sumMs,
+      }), { wachMs: 0, saniMs: 0, sumMs: 0 });
+      return { rows, totals };
+    }
     function timelineAxis(intervals) {
       if (!Array.isArray(intervals) || intervals.length === 0) return null;
       const HOUR = 3600000;
