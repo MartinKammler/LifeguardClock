@@ -303,6 +303,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       const personSet = new Set();
       const typeTotals = {};   // logType → Gesamtdauer aller Daten
       let ignoredOrphanStops = 0;
+      const intervals = {};   // intervals[day] = [{person, typ, start, end, open}]
 
       // Alle Quellen pro Tag zusammenführen bevor gepaart wird –
       // Start kann aus Gerätedatei stammen, Stop aus PIF (oder umgekehrt)
@@ -344,6 +345,12 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
                     if (!by[startDay][p]) by[startDay][p] = {};
                     by[startDay][p][t] = (by[startDay][p][t] || 0) + durMs;
                     typeTotals[t] = (typeTotals[t] || 0) + durMs;
+                    (intervals[startDay] ??= []).push({
+                      person: p, typ: t,
+                      start: new Date(startTs).getTime(),
+                      end:   new Date(e.zeitstempel).getTime(),
+                      open:  false,
+                    });
                     continue;
                   }
                 }
@@ -360,9 +367,22 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
                 if (!by[day][p]) by[day][p] = {};
                 by[day][p][t] = (by[day][p][t] || 0) + durMs;
                 typeTotals[t] = (typeTotals[t] || 0) + durMs;
+                (intervals[day] ??= []).push({
+                  person: p, typ: t,
+                  start: new Date(openStart.zeitstempel).getTime(),
+                  end:   new Date(e.zeitstempel).getTime(),
+                  open:  false,
+                });
               }
               openStart = null;
             }
+          }
+          if (openStart) {
+            (intervals[day] ??= []).push({
+              person: p, typ: t,
+              start: new Date(openStart.zeitstempel).getTime(),
+              end: null, open: true,
+            });
           }
         }
       }
@@ -379,7 +399,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       }
       const weeks = Object.keys(weekMap).sort();
 
-      return { by, days, persons, weekMap, weeks, typeTotals, ignoredOrphanStops };
+      return { by, days, persons, weekMap, weeks, typeTotals, ignoredOrphanStops, intervals };
     }
 
     // ─── Alle Tabs neu rendern ────────────────────────────────────────────────
