@@ -360,6 +360,22 @@
       cursor: pointer; transition: all .2s;
     }
     .export-btn:hover { border-color: var(--c-anw); background: var(--c-anw-dim); }
+
+    /* ── Gemeinde-Bericht ───────────────────────────────────── */
+    .gem-controls { display:flex; flex-wrap:wrap; gap:14px; align-items:center; margin-bottom:18px; }
+    .gem-controls label { font-size:13px; color:var(--text-2); display:flex; gap:6px; align-items:center; }
+    .gem-controls input[type=date] { background:var(--bg3); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:6px 8px; font:inherit; }
+    .gem-report-title { font-size:18px; font-weight:600; margin-bottom:14px; }
+
+    @media print {
+      body * { visibility: hidden; }
+      #tab-gemeinde, #tab-gemeinde * { visibility: visible; }
+      #tab-gemeinde { position: absolute; inset: 0; display: block !important; padding: 0; }
+      .no-print { display: none !important; }
+      .gem-report-title { color:#000 !important; }
+      .data-table, .data-table th, .data-table td { color:#000 !important; border:1px solid #999 !important; }
+    }
+
     #toast { position:fixed; bottom:28px; left:50%; transform:translateX(-50%) translateY(120px);
              background:#1e1e2a; color:#e8e8f0; border:1px solid #3a3a50;
              padding:12px 20px; border-radius:12px; font-size:14px; font-weight:600;
@@ -407,6 +423,7 @@
     <button class="tab-btn" data-tab="weeks">&#x1F4C6; Wochen</button>
     <button class="tab-btn" data-tab="persons">&#x1F465; Personen</button>
     <button class="tab-btn" data-tab="export">&#x1F4BE; Export</button>
+    <button class="tab-btn" data-tab="gemeinde">&#x1F4CB; Gemeinde</button>
   </nav>
 
   <!-- ── Übersicht ──────────────────────────────────────────── -->
@@ -520,6 +537,23 @@
           <button class="export-btn" id="exp-persons">&#x2193; Herunterladen</button>
         </div>
       </div>
+    </div>
+  </section>
+
+  <!-- ── Gemeinde-Bericht ───────────────────────────────────── -->
+  <section class="tab-panel" id="tab-gemeinde">
+    <div class="empty-state" id="gemeinde-empty">
+      <div class="empty-icon">&#x1F4CB;</div>
+      <div class="empty-title">Keine Daten geladen</div>
+    </div>
+    <div id="gemeinde-data" style="display:none">
+      <div class="gem-controls no-print">
+        <label>Von <input type="date" id="gem-von"></label>
+        <label>Bis <input type="date" id="gem-bis"></label>
+        <button class="export-btn" id="gem-print">&#x1F5A8; Drucken / Als PDF</button>
+        <button class="export-btn" id="gem-csv">&#x2193; CSV herunterladen</button>
+      </div>
+      <div id="gem-report"></div>
     </div>
   </section>
 
