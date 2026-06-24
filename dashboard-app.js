@@ -111,6 +111,7 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
     let dayIdx  = 0;
     let weekIdx = 0;
     let tlDayIdx = 0;
+    let gemeindeVon = null, gemeindeBis = null;
     let activePerson = null;
 
     // ─── Hilfsfunktionen ─────────────────────────────────────────────────────
@@ -263,6 +264,10 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
       buildTypeList(DB.typeTotals);
       dayIdx  = DB.days.length - 1;
       tlDayIdx = DB.days.length - 1;
+      gemeindeVon = DB.days[0];
+      gemeindeBis = DB.days[DB.days.length - 1];
+      document.getElementById('gem-von').value = gemeindeVon;
+      document.getElementById('gem-bis').value = gemeindeBis;
       weekIdx = DB.weeks.length - 1;
       activePerson = DB.persons[0] ?? null;
       document.getElementById('file-badge').textContent = `${entries.length} Dateien`;
@@ -406,13 +411,14 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
 
     // ─── Alle Tabs neu rendern ────────────────────────────────────────────────
     function renderAll() {
-      ['overview','days','timeline','weeks','persons','export'].forEach(t => {
+      ['overview','days','timeline','weeks','persons','export','gemeinde'].forEach(t => {
         document.getElementById(`${t}-empty`).style.display = 'none';
         document.getElementById(`${t}-data`).style.display  = '';
       });
       renderOverview();
       renderDay();
       renderTimeline();
+      renderGemeinde();
       renderWeek();
       renderPersonFilter();
       renderPersonDetail();
@@ -743,6 +749,59 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
     document.getElementById('tl-prev').addEventListener('click', () => { tlDayIdx--; renderTimeline(); });
     document.getElementById('tl-next').addEventListener('click', () => { tlDayIdx++; renderTimeline(); });
 
+    // ─── Gemeinde-Bericht ──────────────────────────────────────────────────────
+    function renderGemeinde() {
+      if (!DB || DB.days.length === 0) return;
+      const von = document.getElementById('gem-von').value || DB.days[0];
+      const bis = document.getElementById('gem-bis').value || DB.days[DB.days.length - 1];
+      gemeindeVon = von; gemeindeBis = bis;
+
+      const { rows, totals } = gemeindeReport(DB.by, von, bis);
+      const title = `Wach- und Sanitätsstunden · ${fmtDateShort(von)} – ${fmtDateShort(bis)}`;
+      const report = document.getElementById('gem-report');
+      if (rows.length === 0) {
+        report.innerHTML = `<div class="gem-report-title">${escHtml(title)}</div>` +
+          `<div style="padding:18px;color:var(--text-3)">Keine beteiligten Personen im gewählten Zeitraum.</div>`;
+        return;
+      }
+      const body = rows.map(r => `<tr>
+          <td>${escHtml(r.person)}</td>
+          <td>${fmtHoursDec(r.wachMs)} h</td>
+          <td>${fmtHoursDec(r.saniMs)} h</td>
+          <td>${fmtHoursDec(r.sumMs)} h</td>
+        </tr>`).join('');
+      report.innerHTML = `
+        <div class="gem-report-title">${escHtml(title)}</div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Person</th><th>Wachstunden</th><th>Sanitätsstunden</th><th>Summe</th></tr></thead>
+            <tbody>
+              ${body}
+              <tr class="total-row">
+                <td>Gesamt</td>
+                <td>${fmtHoursDec(totals.wachMs)} h</td>
+                <td>${fmtHoursDec(totals.saniMs)} h</td>
+                <td>${fmtHoursDec(totals.sumMs)} h</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>`;
+    }
+
+    document.getElementById('gem-von').addEventListener('change', renderGemeinde);
+    document.getElementById('gem-bis').addEventListener('change', renderGemeinde);
+    document.getElementById('gem-print').addEventListener('click', () => window.print());
+    document.getElementById('gem-csv').addEventListener('click', () => {
+      if (!DB || DB.days.length === 0) return;
+      const von = document.getElementById('gem-von').value || DB.days[0];
+      const bis = document.getElementById('gem-bis').value || DB.days[DB.days.length - 1];
+      const { rows, totals } = gemeindeReport(DB.by, von, bis);
+      const out = [['Person', 'Wachstunden (h)', 'Sanitätsstunden (h)', 'Summe (h)']];
+      for (const r of rows) out.push([r.person, fmtHoursDec(r.wachMs), fmtHoursDec(r.saniMs), fmtHoursDec(r.sumMs)]);
+      out.push(['Gesamt', fmtHoursDec(totals.wachMs), fmtHoursDec(totals.saniMs), fmtHoursDec(totals.sumMs)]);
+      csvDL(`lgc_gemeinde_${von}_${bis}.csv`, out);
+    });
+
     // ─── Wochen ───────────────────────────────────────────────────────────────
     function renderWeek() {
       if (!DB || DB.weeks.length === 0) return;
@@ -1027,6 +1086,10 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
         buildTypeList(DB.typeTotals);
         dayIdx  = DB.days.length - 1;
         tlDayIdx = DB.days.length - 1;
+        gemeindeVon = DB.days[0];
+        gemeindeBis = DB.days[DB.days.length - 1];
+        document.getElementById('gem-von').value = gemeindeVon;
+        document.getElementById('gem-bis').value = gemeindeBis;
         weekIdx = DB.weeks.length - 1;
         activePerson = DB.persons[0] ?? null;
         document.getElementById('file-badge').textContent = `☁ ${hrefs.length} PIF-Datei${hrefs.length !== 1 ? 'en' : ''}`;
