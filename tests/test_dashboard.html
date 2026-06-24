@@ -332,6 +332,9 @@ function attendanceCoverage(totals, types, requiresAnw) {
     .map(t => ({ type: t, pct: (totals[t] || 0) / anwMs * 100 }))
     .sort((a, b) => b.pct - a.pct);
 }
+function fmtHoursDec(ms) {
+  return ((ms || 0) / 3600000).toFixed(2).replace('.', ',');
+}
 function timelineAxis(intervals) {
   if (!Array.isArray(intervals) || intervals.length === 0) return null;
   const HOUR = 3600000;
@@ -819,6 +822,16 @@ suite('Suite – sortPersonsByFirstActivity');
 
   eq('leer → []', [], sortPersonsByFirstActivity([]));
 }
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Suite – fmtHoursDec
+// ═══════════════════════════════════════════════════════════════════════════════
+suite('Suite – fmtHoursDec');
+eq('0 → "0,00"',            '0,00',  fmtHoursDec(0));
+eq('1,5 h → "1,50"',        '1,50',  fmtHoursDec(5400000));
+eq('12,5 h → "12,50"',      '12,50', fmtHoursDec(45000000));
+eq('Rundung auf 2 Stellen', '1,48',  fmtHoursDec(5340000)); // 1,48333… h
+eq('deutsches Komma',       true,    fmtHoursDec(3600000).includes(','));
 
 render();
 </script>

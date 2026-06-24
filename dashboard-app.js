@@ -434,6 +434,9 @@ if (typeof ADMIN_CONFIG === 'undefined') window.ADMIN_CONFIG = undefined;
         .map(t => ({ type: t, pct: (totals[t] || 0) / anwMs * 100 }))
         .sort((a, b) => b.pct - a.pct);
     }
+    function fmtHoursDec(ms) {
+      return ((ms || 0) / 3600000).toFixed(2).replace('.', ',');
+    }
     function timelineAxis(intervals) {
       if (!Array.isArray(intervals) || intervals.length === 0) return null;
       const HOUR = 3600000;
