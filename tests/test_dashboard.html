@@ -332,6 +332,17 @@ function attendanceCoverage(totals, types, requiresAnw) {
     .map(t => ({ type: t, pct: (totals[t] || 0) / anwMs * 100 }))
     .sort((a, b) => b.pct - a.pct);
 }
+function timelineAxis(intervals) {
+  if (!Array.isArray(intervals) || intervals.length === 0) return null;
+  const HOUR = 3600000;
+  let min = Infinity, max = -Infinity;
+  for (const iv of intervals) {
+    if (iv.start < min) min = iv.start;
+    const end = iv.open ? iv.start : iv.end;
+    if (end > max) max = end;
+  }
+  return { minMs: Math.floor(min / HOUR) * HOUR, maxMs: Math.ceil(max / HOUR) * HOUR };
+}
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // Suite 1 – fmtH (Stunden-Formatierung)
@@ -753,6 +764,28 @@ const ivOrphanDB = buildDB([{
 }]);
 ok('Intervalle: verwaister Stop → kein Intervall',
    !(ivOrphanDB.intervals['2026-03-04'] && ivOrphanDB.intervals['2026-03-04'].length));
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Suite – timelineAxis
+// ═══════════════════════════════════════════════════════════════════════════════
+suite('Suite – timelineAxis');
+{
+  const HOUR = 3600000;
+  eq('leer → null', null, timelineAxis([]));
+  eq('fehlend → null', null, timelineAxis(undefined));
+
+  const ax = timelineAxis([
+    { person:'A', typ:'x', start: 5*HOUR + 1800000, end: 7*HOUR + 600000, open:false },
+  ]);
+  eq('minMs auf volle Stunde abgerundet', 5*HOUR, ax.minMs);
+  eq('maxMs auf volle Stunde aufgerundet', 8*HOUR, ax.maxMs);
+
+  const axOpen = timelineAxis([
+    { person:'A', typ:'x', start: 10*HOUR, end:null, open:true },
+  ]);
+  eq('offenes Intervall: maxMs aus start', 10*HOUR, axOpen.maxMs);
+  eq('offenes Intervall: minMs aus start', 10*HOUR, axOpen.minMs);
+}
 
 render();
 </script>
