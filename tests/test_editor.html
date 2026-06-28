@@ -150,6 +150,9 @@ function recomputeDurations(log) {
   }
   return log.map(e => newDur.has(e) ? { ...e, dauer_ms: newDur.get(e) } : e);
 }
+function sortByTimestamp(entries) {
+  return [...entries].sort((a, b) => new Date(a.zeitstempel) - new Date(b.zeitstempel));
+}
 function findPairedStart(stopEntry) {
   const stopTs = new Date(stopEntry.zeitstempel).getTime();
   return logData.log
@@ -1565,6 +1568,33 @@ suite('Save-Gate – validatePairs blockiert nur strukturelle Fehler');
     { id: 2, nutzer: 'A', typ: 'wachdienst', aktion: 'stop',  zeitstempel: '2026-05-30T10:00:00.000Z', dauer_ms: 7200000, auto: true, autoReason: 'zeitfensterEnd' },
   ]).size);
 })();
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Suite – sortByTimestamp
+// ═══════════════════════════════════════════════════════════════════════════════
+suite('Suite – sortByTimestamp');
+{
+  const TSA = '2026-03-01T08:00:00.000Z';
+  const TSB = '2026-03-01T10:00:00.000Z';
+  const TSC = '2026-03-01T12:00:00.000Z';
+
+  const inp = [
+    { id: 3, zeitstempel: TSC },
+    { id: 1, zeitstempel: TSA },
+    { id: 2, zeitstempel: TSB },
+  ];
+  const sorted = sortByTimestamp(inp);
+  eq('aufsteigend nach Zeit', [1, 2, 3], sorted.map(e => e.id));
+  eq('Eingabe-Array nicht mutiert', [3, 1, 2], inp.map(e => e.id));
+
+  // stabil: zwei gleich gestempelte Einträge behalten ihre relative Reihenfolge
+  const tie = [
+    { id: 'a', zeitstempel: TSB },
+    { id: 'b', zeitstempel: TSA },
+    { id: 'c', zeitstempel: TSB },
+  ];
+  eq('stabil bei gleichem Zeitstempel', ['b', 'a', 'c'], sortByTimestamp(tie).map(e => e.id));
+}
 
 render();
 </script>
