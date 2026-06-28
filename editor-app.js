@@ -1944,8 +1944,12 @@ function visibleLog() {
   return filterPerson ? live.filter(e => e.nutzer === filterPerson) : live;
 }
 
+function sortByTimestamp(entries) {
+  return [...entries].sort((a, b) => new Date(a.zeitstempel) - new Date(b.zeitstempel));
+}
+
 function renderTable(issues) {
-  const log = visibleLog();
+  const log = sortByTimestamp(visibleLog());
   let html = '';
   for (const e of log) {
     const hasIssue = issues.has(e.id);

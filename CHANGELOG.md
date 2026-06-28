@@ -14,6 +14,13 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
   („Als PDF" über den Druckdialog) und CSV-Download. Neue reine Funktionen `gemeindeReport`
   und `fmtHoursDec`.
 
+### Geändert
+
+- **Editor: Tabellenansicht immer chronologisch** (`editor-app.js`): Die Tabelle zeigt die
+  Einträge durchgehend aufsteigend nach Stempelzeit (älteste oben) — auch direkt nach dem
+  Laden, nicht erst nach der ersten Bearbeitung. Reine Anzeige-Sortierung über die neue
+  reine Funktion `sortByTimestamp`; gespeicherte Daten bleiben unverändert.
+
 ---
 
 ## [1.4.4] – 2026-06-24
