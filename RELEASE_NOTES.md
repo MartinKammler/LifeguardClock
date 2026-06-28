@@ -1,61 +1,55 @@
-# Release Notes – LifeguardClock v1.4.4
+# Release Notes – LifeguardClock v1.4.5
 
-## Neue Dashboard-Timeline + saubere Auto-Markierung beim Editieren
+## Gemeinde-Bericht im Dashboard + chronologische Editor-Tabelle
 
 ---
 
-Dieses Release bringt eine neue Auswertungsansicht im Dashboard und behebt eine
-Unstimmigkeit beim Bearbeiten automatischer Einträge im Editor. Keine
+Dieses Release bringt einen vorzeigbaren Stunden-Bericht für die Gemeinde ins Dashboard und
+sorgt für eine durchgehend chronologische Tabellenansicht im Editor. Keine
 Konfigurationsänderung nötig.
 
 ## Was neu ist
 
-### 1) Dashboard: Timeline-Tab (Tages-Gantt für alle Personen)
+### 1) Dashboard: Gemeinde-Bericht
 
-Neuer Tab **„Timeline"** im Dashboard. Er zeigt für **einen Tag** alle Personen
-gleichzeitig als **Gantt-Balken auf einer Tageszeit-Achse** – also nicht nur „wie viele
-Stunden", sondern **wann** wer welche Tätigkeit gemacht hat.
+Neuer Tab **„Gemeinde"** im Dashboard. Er listet für einen frei wählbaren **Von/Bis-Zeitraum**
+die **beteiligten Personen** mit ihren **Wachstunden** und **Sanitätsstunden** auf, je Person
+eine **Summe**, und unten eine **Gesamtsumme** über alle Personen.
 
-- **Eine Zeile pro Person**, sortiert nach der ersten Aktivität des Tages.
-- **Anwesenheit** als blasser Hintergrund-Balken über die Präsenzzeit; die echten
-  **Tätigkeiten** (Wachdienst, Sanitätsdienst, Helfer, Ausbildung, Verwaltung) liegen als
-  kräftige farbige Segmente darauf.
-- **Stunden-Achse** dynamisch von der ersten bis zur letzten Aktivität des Tages, auf
-  volle Stunde gerundet.
-- **Vor/Zurück-Navigation** wie in der Tage-Ansicht.
-- **Tooltip** je Balken: Person · Tätigkeit · Uhrzeit von–bis · Dauer.
+- Nur Personen mit Wach-/Sani-Stunden im Zeitraum; alphabetisch sortiert.
+- Stunden als **Dezimalstunden** (z. B. „12,50 h").
+- **Von/Bis-Datumsfelder**, vorbelegt mit dem geladenen Zeitraum; Überschrift zeigt den
+  abgedeckten Zeitraum.
+- **Druckbare Tabelle** mit „🖨 Drucken / Als PDF" (über den Browser-Druckdialog „Als PDF
+  speichern" – ohne zusätzliche Software) und **CSV-Download** (deutsches Excel-Format,
+  `;`-Trenner, Komma-Dezimal).
 
-Intern liefert `buildDB` jetzt zusätzlich `DB.intervals`; die reinen Funktionen
-`timelineAxis` und `sortPersonsByFirstActivity` sind mit Tests abgedeckt.
+Intern: neue reine Funktionen `gemeindeReport` und `fmtHoursDec` (mit Tests).
 
-### 2) Editor: handeditierter Auto-Eintrag wird als bearbeitet markiert
+### 2) Editor: Tabellenansicht immer chronologisch
 
-Automatische Ausstempelungen tragen ein `auto`-Tag. Bisher blieb dieses Tag beim
-Bearbeiten in der Tabelle unverändert – ein von Hand korrigierter Auto-Stop behielt das
-schlichte **„Auto"-Badge** und tauchte weiter als **„Auto-Stop prüfen"** in der
-Validierung auf.
-
-Ab v1.4.4 setzt das Editieren eines `auto`-Eintrags `confirmed:true` + `editedAt`
-(`auto`/`autoReason` bleiben als Historie erhalten) – konsistent zum Validierungs-Panel.
-Das Badge wird **„Auto ✓"**, und der Eintrag fällt aus der Auto-Stop-Prüfschleife.
+Die Tabellenansicht im Editor zeigt die Einträge jetzt durchgehend **aufsteigend nach
+Stempelzeit** (älteste oben) – **auch direkt nach dem Laden**, nicht erst nach der ersten
+Bearbeitung. Reine **Anzeige-Sortierung**: die gespeicherten Daten bleiben unverändert, und
+Bearbeiten/Speichern (über die Eintrags-ID) ist unberührt. Neue reine Funktion
+`sortByTimestamp`.
 
 ## Service Worker
 
-`CACHE_NAME` wird automatisch aus `APP_VERSION` abgeleitet: `lgc-shell-v1.4.4`. Beim
+`CACHE_NAME` wird automatisch aus `APP_VERSION` abgeleitet: `lgc-shell-v1.4.5`. Beim
 nächsten Laden aktualisiert sich die PWA (ggf. zweimal neu laden, bis der neue Service
 Worker greift).
 
 ## Update / Migration
 
 - Keine Konfigurationsänderung nötig.
-- Betrifft **Dashboard** (neue Ansicht) und **Editor** (Auto-Markierung); Stempeluhr
+- Betrifft **Dashboard** (neuer Bericht) und **Editor** (Tabellensortierung); Stempeluhr
   unverändert.
 
 ## Bekannte Einschränkungen
 
-- Die Timeline zeigt nur Tage mit abgeschlossener Arbeit; ein Tag mit ausschließlich noch
-  offener Stempelung erscheint nicht in der Tagesnavigation.
-- Die Pausen-Endzeit der Zwangspause (v1.4.3) wird weiterhin ohne Live-Countdown
-  angezeigt.
-- Der Editor-Pfad `saveEdit` ist DOM-gebunden und durch die Headless-Tests nicht direkt
-  abgedeckt (verifiziert per Code-Review + Regressionslauf).
+- Der Gemeinde-Bericht zeigt nur Wach- und Sanitätsstunden (keine weiteren Tätigkeiten);
+  das „Als PDF" läuft über den Druckdialog des Browsers.
+- Die Sortier-/Render-Pfade von Dashboard und Editor sind DOM-gebunden und durch die
+  Headless-Tests nicht direkt abgedeckt (die zugrunde liegenden reinen Funktionen schon);
+  verifiziert per Code-Review + Regressionslauf.

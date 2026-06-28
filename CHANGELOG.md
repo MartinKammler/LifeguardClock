@@ -4,7 +4,7 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
-## [Unreleased]
+## [1.4.5] – 2026-06-28
 
 ### Hinzugefügt
 
