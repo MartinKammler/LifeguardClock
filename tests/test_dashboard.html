@@ -332,6 +332,31 @@ function attendanceCoverage(totals, types, requiresAnw) {
     .map(t => ({ type: t, pct: (totals[t] || 0) / anwMs * 100 }))
     .sort((a, b) => b.pct - a.pct);
 }
+function fmtHoursDec(ms) {
+  return ((ms || 0) / 3600000).toFixed(2).replace('.', ',');
+}
+function gemeindeReport(by, vonDay, bisDay) {
+  const WACH = 'wachdienst', SANI = 'sanitaetsdienst';
+  const acc = {}; // person → { wachMs, saniMs }
+  if (by && typeof by === 'object' && vonDay <= bisDay) {
+    for (const [day, persons] of Object.entries(by)) {
+      if (day < vonDay || day > bisDay) continue;
+      for (const [person, pd] of Object.entries(persons)) {
+        if (!acc[person]) acc[person] = { wachMs: 0, saniMs: 0 };
+        acc[person].wachMs += pd[WACH] || 0;
+        acc[person].saniMs += pd[SANI] || 0;
+      }
+    }
+  }
+  const rows = Object.entries(acc)
+    .map(([person, v]) => ({ person, wachMs: v.wachMs, saniMs: v.saniMs, sumMs: v.wachMs + v.saniMs }))
+    .filter(r => r.sumMs > 0)
+    .sort((a, b) => a.person.localeCompare(b.person));
+  const totals = rows.reduce((t, r) => ({
+    wachMs: t.wachMs + r.wachMs, saniMs: t.saniMs + r.saniMs, sumMs: t.sumMs + r.sumMs,
+  }), { wachMs: 0, saniMs: 0, sumMs: 0 });
+  return { rows, totals };
+}
 function timelineAxis(intervals) {
   if (!Array.isArray(intervals) || intervals.length === 0) return null;
   const HOUR = 3600000;
@@ -818,6 +843,48 @@ suite('Suite – sortPersonsByFirstActivity');
   eq('Gleichstand → alphabetisch', ['Amy','Zoe'], tie);
 
   eq('leer → []', [], sortPersonsByFirstActivity([]));
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Suite – fmtHoursDec
+// ═══════════════════════════════════════════════════════════════════════════════
+suite('Suite – fmtHoursDec');
+eq('0 → "0,00"',            '0,00',  fmtHoursDec(0));
+eq('1,5 h → "1,50"',        '1,50',  fmtHoursDec(5400000));
+eq('12,5 h → "12,50"',      '12,50', fmtHoursDec(45000000));
+eq('Rundung auf 2 Stellen', '1,48',  fmtHoursDec(5340000)); // 1,48333… h
+eq('deutsches Komma',       true,    fmtHoursDec(3600000).includes(','));
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Suite – gemeindeReport
+// ═══════════════════════════════════════════════════════════════════════════════
+suite('Suite – gemeindeReport');
+{
+  const GR_BY = {
+    '2026-03-01': { 'Anna': { wachdienst: H2, anwesenheit: H2 }, 'Bea': { sanitaetsdienst: H1 } },
+    '2026-03-02': { 'Anna': { wachdienst: H1 }, 'Cilly': { verwaltung: H3 } },
+    '2026-03-05': { 'Bea': { wachdienst: H1, sanitaetsdienst: H1 } },
+  };
+
+  const r1 = gemeindeReport(GR_BY, '2026-03-01', '2026-03-02');
+  eq('Zeitraum: 2 Beteiligte', 2, r1.rows.length);
+  eq('alphabetisch sortiert', ['Anna','Bea'], r1.rows.map(r => r.person));
+  eq('Anna Wachstunden über 2 Tage', H3, r1.rows[0].wachMs);
+  eq('Anna Sani = 0', 0, r1.rows[0].saniMs);
+  eq('Anna Summe = Wach+Sani', H3, r1.rows[0].sumMs);
+  eq('Bea Sani am 01.', H1, r1.rows[1].saniMs);
+  eq('Cilly (nur Verwaltung) ausgeschlossen', false, r1.rows.some(r => r.person === 'Cilly'));
+  eq('Gesamt Wach', H3, r1.totals.wachMs);
+  eq('Gesamt Sani', H1, r1.totals.saniMs);
+  eq('Gesamt Summe', H3 + H1, r1.totals.sumMs);
+
+  const r2 = gemeindeReport(GR_BY, '2026-03-05', '2026-03-05');
+  eq('Grenze inklusive: 1 Person am 05.', 1, r2.rows.length);
+  eq('Bea Summe am 05. (Wach+Sani)', H2, r2.rows[0].sumMs);
+
+  const r3 = gemeindeReport(GR_BY, '2026-03-10', '2026-03-01');
+  eq('von > bis → keine Zeilen', 0, r3.rows.length);
+  eq('von > bis → Gesamt 0', 0, r3.totals.sumMs);
 }
 
 render();
