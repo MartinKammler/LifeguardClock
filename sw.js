@@ -25,6 +25,7 @@ const APP_SHELL = [
   './manifest.json',
   './manifest-editor.json',
   './manifest-dashboard.json',
+  './manifest-admin.json',
   './Logo.png',
   './Logo-Editor.png',
   './Logo-Dashboard.png',
