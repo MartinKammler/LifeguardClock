@@ -27,6 +27,7 @@ $include = @(
     "manifest.json",
     "manifest-editor.json",
     "manifest-dashboard.json",
+    "manifest-admin.json",
     "Logo.png",
     "Logo-icon.png",
     "Logo-Editor.png",
