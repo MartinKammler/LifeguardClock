@@ -4,6 +4,28 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.5.0] – 2026-07-12
+
+### Hinzugefügt
+
+- **Admin ist jetzt eine installierbare PWA** (`admin.html`, `admin-app.js`,
+  `manifest-admin.json`): Die Benutzer-/Typen-/Cloud-Verwaltung lässt sich – wie
+  Stempeluhr, Dashboard und Editor – als eigenes App-Icon zum Startbildschirm
+  hinzufügen und läuft im Vollbild. Neues Manifest `manifest-admin.json`
+  (`start_url: ./admin.html`, Icon `Logo.png`), Manifest-Link + `theme-color` im
+  Head und eine Service-Worker-Registrierung in `admin-app.js`. `admin.html` und
+  `admin-app.js` waren bereits in der Service-Worker-App-Shell; ergänzt wurde
+  `manifest-admin.json`. Damit sind alle vier Programmteile PWA-fähig.
+
+### Geändert
+
+- **Service Worker: Admin-Update ohne Auto-Reload** (`admin-app.js`): Anders als
+  die anderen drei Apps lädt Admin bei einem App-Update nicht automatisch neu,
+  um laufende Formulareingaben (Nutzer, Typen, Cloud-Zugang) nicht zu verwerfen.
+  Stattdessen erscheint ein anklickbares Hinweis-Banner; der Reload bleibt manuell.
+
+---
+
 ## [1.4.5] – 2026-06-28
 
 ### Hinzugefügt

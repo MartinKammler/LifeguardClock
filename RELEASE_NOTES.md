@@ -1,55 +1,51 @@
-# Release Notes – LifeguardClock v1.4.5
+# Release Notes – LifeguardClock v1.5.0
 
-## Gemeinde-Bericht im Dashboard + chronologische Editor-Tabelle
+## Admin ist jetzt eine installierbare PWA
 
 ---
 
-Dieses Release bringt einen vorzeigbaren Stunden-Bericht für die Gemeinde ins Dashboard und
-sorgt für eine durchgehend chronologische Tabellenansicht im Editor. Keine
-Konfigurationsänderung nötig.
+Mit diesem Release ist auch die **Benutzer-/Typen-/Cloud-Verwaltung** (`admin.html`) als
+Progressive Web App installierbar. Damit sind nun **alle vier Programmteile** – Stempeluhr,
+Dashboard, Editor und Admin – als eigenes App-Icon nutzbar. Keine Konfigurationsänderung nötig.
 
 ## Was neu ist
 
-### 1) Dashboard: Gemeinde-Bericht
+### Admin als PWA
 
-Neuer Tab **„Gemeinde"** im Dashboard. Er listet für einen frei wählbaren **Von/Bis-Zeitraum**
-die **beteiligten Personen** mit ihren **Wachstunden** und **Sanitätsstunden** auf, je Person
-eine **Summe**, und unten eine **Gesamtsumme** über alle Personen.
+Die Admin-Oberfläche lässt sich – wie die anderen drei Teile – über „Zum Startbildschirm
+hinzufügen" als eigenständiges App-Icon installieren und startet dann im Vollbild ohne
+Browser-Leiste.
 
-- Nur Personen mit Wach-/Sani-Stunden im Zeitraum; alphabetisch sortiert.
-- Stunden als **Dezimalstunden** (z. B. „12,50 h").
-- **Von/Bis-Datumsfelder**, vorbelegt mit dem geladenen Zeitraum; Überschrift zeigt den
-  abgedeckten Zeitraum.
-- **Druckbare Tabelle** mit „🖨 Drucken / Als PDF" (über den Browser-Druckdialog „Als PDF
-  speichern" – ohne zusätzliche Software) und **CSV-Download** (deutsches Excel-Format,
-  `;`-Trenner, Komma-Dezimal).
+- Neues Manifest **`manifest-admin.json`** (`start_url: ./admin.html`, `display: fullscreen`,
+  Icon `Logo.png`).
+- **Manifest-Verknüpfung** und `theme-color` im Head von `admin.html`.
+- **Service-Worker-Registrierung** in `admin-app.js` – Admin wird damit offline-cachebar.
+- `admin.html` und `admin-app.js` waren bereits Teil der Service-Worker-App-Shell; ergänzt
+  wurde `manifest-admin.json`.
 
-Intern: neue reine Funktionen `gemeindeReport` und `fmtHoursDec` (mit Tests).
+### Bewusste Abweichung: kein Auto-Reload für Admin
 
-### 2) Editor: Tabellenansicht immer chronologisch
-
-Die Tabellenansicht im Editor zeigt die Einträge jetzt durchgehend **aufsteigend nach
-Stempelzeit** (älteste oben) – **auch direkt nach dem Laden**, nicht erst nach der ersten
-Bearbeitung. Reine **Anzeige-Sortierung**: die gespeicherten Daten bleiben unverändert, und
-Bearbeiten/Speichern (über die Eintrags-ID) ist unberührt. Neue reine Funktion
-`sortByTimestamp`.
+Stempeluhr, Dashboard und Editor laden bei einem installierten App-Update automatisch neu.
+**Admin nicht** – ein automatischer Reload würde laufende Formulareingaben (Nutzer, Typen,
+Cloud-Zugang) verwerfen. Bei einem Update erscheint stattdessen ein anklickbares
+Hinweis-Banner; das Neuladen bleibt manuell.
 
 ## Service Worker
 
-`CACHE_NAME` wird automatisch aus `APP_VERSION` abgeleitet: `lgc-shell-v1.4.5`. Beim
+`CACHE_NAME` wird automatisch aus `APP_VERSION` abgeleitet: **`lgc-shell-v1.5.0`**. Beim
 nächsten Laden aktualisiert sich die PWA (ggf. zweimal neu laden, bis der neue Service
 Worker greift).
 
 ## Update / Migration
 
 - Keine Konfigurationsänderung nötig.
-- Betrifft **Dashboard** (neuer Bericht) und **Editor** (Tabellensortierung); Stempeluhr
-  unverändert.
+- Betrifft **Admin** (neue PWA-Fähigkeit); die anderen drei Teile sind unverändert.
+- Bestehende Admin-Installationen ziehen `manifest-admin.json` beim nächsten
+  Service-Worker-Update automatisch nach.
 
 ## Bekannte Einschränkungen
 
-- Der Gemeinde-Bericht zeigt nur Wach- und Sanitätsstunden (keine weiteren Tätigkeiten);
-  das „Als PDF" läuft über den Druckdialog des Browsers.
-- Die Sortier-/Render-Pfade von Dashboard und Editor sind DOM-gebunden und durch die
-  Headless-Tests nicht direkt abgedeckt (die zugrunde liegenden reinen Funktionen schon);
-  verifiziert per Code-Review + Regressionslauf.
+- Admin nutzt vorerst dasselbe Icon (`Logo.png`) wie die Stempeluhr – kein eigenes
+  Admin-Logo.
+- Der Update-Hinweis in Admin ist ein manueller Reload-Hinweis (Design-Entscheidung zum
+  Schutz unsicherer Formulareingaben), kein automatischer Neustart.
