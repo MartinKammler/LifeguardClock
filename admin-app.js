@@ -1774,3 +1774,27 @@ try {
   const _va = document.getElementById('hdr-version');
   if (_va && typeof APP_VERSION === 'string') _va.textContent = 'v' + APP_VERSION;
 } catch {}
+
+// ── Service Worker registrieren (PWA-Installierbarkeit) ───────────────────────
+// Anders als Stempeluhr/Dashboard/Editor NICHT automatisch neu laden: Admin hat
+// unsichere Formulareingaben (Nutzer, Typen, Cloud), ein Auto-Reload würde sie
+// verwerfen. Bei einem Update daher nur ein Hinweis, Reload bleibt manuell.
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('./sw.js').catch(err => {
+    console.warn('SW-Registrierung fehlgeschlagen:', err);
+  });
+  let _updateNoticeShown = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (_updateNoticeShown) return;
+    _updateNoticeShown = true;
+    console.info('App-Update installiert – bitte Seite neu laden, um die neue Version zu nutzen.');
+    const bar = document.createElement('div');
+    bar.textContent = 'App-Update verfügbar – zum Aktualisieren neu laden.';
+    bar.setAttribute('role', 'status');
+    bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:9999;' +
+      'background:#5b8af5;color:#fff;font:600 14px/1.4 system-ui,sans-serif;' +
+      'padding:12px 16px;text-align:center;cursor:pointer;box-shadow:0 -2px 8px rgba(0,0,0,.35)';
+    bar.addEventListener('click', () => location.reload());
+    document.body.appendChild(bar);
+  });
+}

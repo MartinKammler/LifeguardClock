@@ -55,6 +55,7 @@ const APP_SHELL = [
   './manifest.json',
   './manifest-editor.json',
   './manifest-dashboard.json',
+  './manifest-admin.json',
   './Logo.png',
   './Logo-Editor.png',
   './Logo-Dashboard.png',
@@ -162,6 +163,10 @@ await test('LifeguardClock.html → cache-first', () => {
 
 await test('manifest.json → cache-first', () => {
   assertEqual(classifyRequest('https://example.com/manifest.json'), 'cache-first');
+});
+
+await test('manifest-admin.json → cache-first (Admin-PWA in APP_SHELL)', () => {
+  assertEqual(classifyRequest('https://example.com/manifest-admin.json'), 'cache-first');
 });
 
 await test('Logo.png → cache-first', () => {
