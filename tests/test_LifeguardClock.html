@@ -3793,6 +3793,48 @@ await test('PIF-Push-Filter: Start abends + Tageswechsel-Auto-Stop am 1. → bei
 });
 
 /* ══════════════════════════════════════════════════════════════
+   Suite – isoToLocalInput (Admin-Edit-Modal, datetime-local)
+══════════════════════════════════════════════════════════════ */
+// 1:1 aus lifeguardclock.js — Anzeige-Formatierung für <input type="datetime-local">
+function isoToLocalInput(iso) {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+suite('isoToLocalInput (Admin-Edit-Modal)');
+
+await test('formatiert lokale Zeit-Komponenten (nicht UTC)', () => {
+  // Aus lokalen Komponenten konstruiert → müssen unverändert zurückkommen,
+  // unabhängig von der Zeitzone der Testumgebung.
+  const local = new Date(2026, 6, 13, 19, 5, 7); // 13.07.2026 19:05:07 lokal
+  assertEqual(isoToLocalInput(local.toISOString()), '2026-07-13T19:05:07',
+    'lokale Komponenten erhalten');
+});
+
+await test('Roundtrip Anzeige → Speichern ist verlustfrei (Rückweg wie updateEntryTs)', () => {
+  const iso = new Date(2026, 0, 2, 3, 4, 5).toISOString();
+  // updateEntryTs macht: new Date(val).toISOString() — val ist datetime-local (lokal)
+  assertEqual(new Date(isoToLocalInput(iso)).toISOString(), iso,
+    'Öffnen + unverändert speichern darf den Zeitstempel nicht verschieben');
+});
+
+await test('Regression: alte UTC-Anzeige wäre bei Offset ≠ 0 verschoben', () => {
+  const local = new Date(2026, 6, 13, 19, 0, 0); // Sommerzeit: MESZ = UTC+2
+  const iso   = local.toISOString();
+  const oldBuggy = new Date(iso).toISOString().slice(0, 19); // ehemalige Implementierung
+  if (local.getTimezoneOffset() !== 0) {
+    assert(isoToLocalInput(iso) !== oldBuggy,
+      'neue Anzeige muss sich von der UTC-Anzeige unterscheiden');
+  }
+  assertEqual(isoToLocalInput(iso), '2026-07-13T19:00:00', 'zeigt 19:00 lokal');
+});
+
+await test('einstellige Monate/Tage/Stunden werden gepaddet', () => {
+  const local = new Date(2026, 1, 3, 4, 5, 6); // 03.02.2026 04:05:06
+  assertEqual(isoToLocalInput(local.toISOString()), '2026-02-03T04:05:06', 'Zero-Padding');
+});
+
+/* ══════════════════════════════════════════════════════════════
    Suite – handleAction Integrationstests
 ══════════════════════════════════════════════════════════════ */
 suite('handleAction (echte Integrationstests)');

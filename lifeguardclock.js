@@ -2667,6 +2667,15 @@ function openEditModal(userName) {
   document.getElementById('modal-edit').style.display = '';
 }
 
+// ISO-Zeitstempel → Wert für <input type="datetime-local" step="1"> in LOKALER Zeit.
+// toISOString() wäre UTC: Anzeige um den Zeitzonen-Offset verschoben, während der
+// Rückweg (new Date(val) in updateEntryTs) lokal interpretiert — jede relative
+// Korrektur im Modal würde den Zeitstempel um den Offset shiften.
+function isoToLocalInput(iso) {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
 function renderModalEntries() {
   const typeClass = Object.fromEntries(TYPES.map(t => [t.logType, t.key]));
   const rows = editEntries.map((e, i) => {
@@ -2674,8 +2683,7 @@ function renderModalEntries() {
     const tl  = TYPES.find(t => t.logType === e.typ)?.label || e.typ;
     const ac  = e.aktion === 'start' ? 'start' : 'stop';
     const al  = e.aktion === 'start' ? '&#x25B6; Start' : '&#x25A0; Stop';
-    // Format for datetime-local: YYYY-MM-DDTHH:MM:SS
-    const ts  = new Date(e.zeitstempel).toISOString().slice(0, 19);
+    const ts  = isoToLocalInput(e.zeitstempel);
     const del = e._deleted;
     const delBtn = del
       ? `<button class="btn-del-entry restore" data-entry-idx="${i}">&#x21A9; Zurück</button>`
