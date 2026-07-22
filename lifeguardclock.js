@@ -564,14 +564,40 @@ function logicalMonthFromIso(iso) {
 }
 
 /* ── LOKALES BACKUP (nur localStorage, kein Cloud-Sync) ─────── */
+// Tages-Backups sind Voll-Kopien des Monatslogs (~100 KB/Tag in der Saison).
+// Ohne Aufräumen läuft der localStorage nach einigen Wochen voll (Quota ~10 MB)
+// und QuotaExceededError beim Start-Backup killt die komplette App-Initialisierung.
+const BACKUP_RETENTION_DAYS = 7;
+
+function pruneOldBackups(keep = BACKUP_RETENTION_DAYS) {
+  const keys = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k && k.startsWith('lgc_backup_')) keys.push(k);
+  }
+  keys.sort(); // Datum im Key → lexikalisch = chronologisch
+  keys.slice(0, Math.max(0, keys.length - keep)).forEach(k => localStorage.removeItem(k));
+}
+
 function writeLocalBackup() {
   const day = todayISO();
   const log = getLog();
-  localStorage.setItem(`lgc_backup_${day}`, JSON.stringify({
+  const payload = JSON.stringify({
     ts:    new Date().toISOString(),
     count: log.length,
     log,
-  }));
+  });
+  pruneOldBackups(BACKUP_RETENTION_DAYS - 1); // Platz fürs heutige Backup lassen
+  try {
+    localStorage.setItem(`lgc_backup_${day}`, payload);
+  } catch (e) {
+    // Quota trotz Retention voll → alle Backups opfern und einmal erneut versuchen.
+    // Das Backup ist verzichtbar, der App-Start nicht.
+    try {
+      pruneOldBackups(0);
+      localStorage.setItem(`lgc_backup_${day}`, payload);
+    } catch (e2) { /* Backup diesmal überspringen */ }
+  }
 }
 writeLocalBackup(); // Sofort beim Laden
 
