@@ -4,6 +4,34 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.5.1] – 2026-07-22
+
+### Behoben
+
+- **Stempeluhr: volle localStorage-Quota killt den App-Start** (`lifeguardclock.js`):
+  Die täglichen lokalen Backups (`lgc_backup_JJJJ-MM-TT`, Voll-Kopien des
+  Monatslogs, ~100 KB/Tag in der Saison) wurden nie gelöscht. Nach mehreren
+  Wochen war die localStorage-Quota (~10 MB) erreicht; der ungeschützte
+  `writeLocalBackup()`-Aufruf im Top-Level warf beim Laden `QuotaExceededError`
+  und brach das komplette Script ab, bevor Uhr-Timer und Keypad-Listener
+  registriert waren — Uhr fror bei 00:00:00 ein, PIN-Pad reagierte nicht
+  (Produktionsausfall Freibad 20.–22.07.). Neu: `pruneOldBackups()` behält nur
+  die neuesten 7 Tages-Backups; `writeLocalBackup()` fängt Quota-Fehler ab und
+  opfert im Notfall alle Backups statt den App-Start. Fünf neue
+  Regressionstests (Retention, Prune-Selektivität, Quota-Resilienz);
+  Test-Mock `localStorage` um `key()`/`length` ergänzt.
+
+- **Stempeluhr/Admin: Edit-Modal zeigt Zeitstempel in lokaler Zeit** (`lifeguardclock.js`):
+  Das `datetime-local`-Feld im Admin-Tab „Bearbeiten" wurde bisher mit
+  `toISOString().slice(0,19)` (UTC) befüllt, der Rückweg beim Speichern interpretiert
+  die Eingabe aber als lokale Zeit. Folge: Die Anzeige war um den Zeitzonen-Offset
+  verschoben (z. B. 19:00 MESZ → „17:00"), und jede relative Korrektur im Modal
+  verschob den Zeitstempel um diesen Offset. Neue Funktion `isoToLocalInput`
+  (lokale Komponenten, sekundengenau — analog zum bereits korrekten Editor-Pendant).
+  Vier neue Regressionstests inkl. Anzeige→Speichern-Roundtrip.
+
+---
+
 ## [1.5.0] – 2026-07-12
 
 ### Hinzugefügt
