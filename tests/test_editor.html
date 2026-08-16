@@ -206,9 +206,23 @@ function pifUserIdFromKey(key) {
 }
 let _savedPifCalls = [];
 let _testCreds     = null;
+let _testCloudPif  = {};   // userId → entries (simuliert den Cloud-Stand des Ziel-PIF)
 function getCloudCreds() { return _testCreds; }
-async function _saveEntriesToCloudPif(userId, month, entries) {
-  _savedPifCalls.push({ userId, month, entries: [...entries] });
+// Stub mit derselben Entscheidungsstelle wie die echte Funktion: die Anwesenheits-
+// Prüfung läuft gegen den (hier simulierten) frischen Cloud-Stand des Ziel-PIF.
+async function _saveEntriesToCloudPif(userId, month, entries, creds, ensureAnw = null) {
+  const freshEntries = _testCloudPif[userId] || [];
+  const info = { added: 0, extended: 0 };
+  let outEntries = entries;
+  if (ensureAnw) {
+    const plan = planAnwesenheitCoverage(
+      freshEntries, ensureAnw.nutzer, ensureAnw.typ, ensureAnw.vonIso, ensureAnw.bisIso);
+    outEntries    = [...entries, ...plan.add, ...plan.update];
+    info.added    = plan.add.length / 2;
+    info.extended = plan.update.length ? 1 : 0;
+  }
+  _savedPifCalls.push({ userId, month, entries: [...outEntries] });
+  return info;
 }
 
 function loadKnownUsers() {
@@ -230,25 +244,111 @@ function nutzerToUserId(name) {
     .replace(/\s+/g, '_');
 }
 
+// ─── Anwesenheits-Abdeckung (1:1 aus editor-app.js) ──────────────────────────
+function sameEntryId(a, b) { return String(a) === String(b); }
+
+function getServiceTypes() {
+  let fullConfig = [];
+  try {
+    fullConfig = JSON.parse(localStorage.getItem('lgc_cloud_types') || '[]');
+    if (!fullConfig.length) fullConfig = JSON.parse(localStorage.getItem('lgc_type_config') || '[]');
+  } catch {}
+  return new Set(fullConfig.filter(t => t.autoStartKeys?.includes('anwesenheit')).map(t => t.logType));
+}
+
+function _anwBlocks(anwEntries) {
+  const sorted = [...anwEntries].sort((a, b) => new Date(a.zeitstempel) - new Date(b.zeitstempel));
+  const blocks = [];
+  let open = null;
+  for (const e of sorted) {
+    if (e.aktion === 'start') {
+      if (open) blocks.push({ start: open, stop: null });
+      open = e;
+    } else if (open) {
+      blocks.push({ start: open, stop: e });
+      open = null;
+    }
+  }
+  if (open) blocks.push({ start: open, stop: null });
+  return blocks;
+}
+
+function planAnwesenheitCoverage(entries, nutzer, typ, vonIso, bisIso) {
+  const plan = { add: [], update: [] };
+  if (typ === 'anwesenheit' || !getServiceTypes().has(typ)) return plan;
+
+  const vonMs = new Date(vonIso).getTime();
+  const bisMs = new Date(bisIso).getTime();
+  if (!(bisMs > vonMs)) return plan;
+
+  const blocks = _anwBlocks((entries || []).filter(
+    e => !e.deleted && e.nutzer === nutzer && e.typ === 'anwesenheit'));
+
+  const overlapping = blocks.filter(b => {
+    const s = new Date(b.start.zeitstempel).getTime();
+    const t = b.stop ? new Date(b.stop.zeitstempel).getTime() : Infinity;
+    return s < bisMs && t > vonMs;
+  }).sort((a, b) => new Date(a.start.zeitstempel) - new Date(b.start.zeitstempel));
+
+  if (!overlapping.length) {
+    plan.add.push(
+      { id: genId(), nutzer, typ: 'anwesenheit', aktion: 'start', zeitstempel: vonIso },
+      { id: genId(), nutzer, typ: 'anwesenheit', aktion: 'stop',  zeitstempel: bisIso, dauer_ms: bisMs - vonMs }
+    );
+    return plan;
+  }
+
+  const patched = new Map();
+  const patch = e => {
+    const key = String(e.id);
+    if (!patched.has(key)) patched.set(key, { ...e });
+    return patched.get(key);
+  };
+  const first = overlapping[0];
+  const last  = overlapping[overlapping.length - 1];
+
+  if (new Date(first.start.zeitstempel).getTime() > vonMs) patch(first.start).zeitstempel = vonIso;
+  if (last.stop && new Date(last.stop.zeitstempel).getTime() < bisMs) patch(last.stop).zeitstempel = bisIso;
+
+  for (const b of new Set([first, last])) {
+    if (!b.stop) continue;
+    const sIso = (patched.get(String(b.start.id)) || b.start).zeitstempel;
+    const tIso = (patched.get(String(b.stop.id))  || b.stop ).zeitstempel;
+    const dur  = new Date(tIso) - new Date(sIso);
+    if (patched.has(String(b.start.id)) || patched.has(String(b.stop.id))) {
+      if (b.stop.dauer_ms !== dur) patch(b.stop).dauer_ms = dur;
+    }
+  }
+
+  plan.update = [...patched.values()];
+  return plan;
+}
+
 function addPair(nutzer, typ, vonIso, bisIso) {
   const durMs = new Date(bisIso) - new Date(vonIso);
+  const pairEntries = () => ([
+    { id: genId(), nutzer, typ, aktion: 'start', zeitstempel: vonIso },
+    { id: genId(), nutzer, typ, aktion: 'stop',  zeitstempel: bisIso, dauer_ms: durMs },
+  ]);
+  const ensureAnw = { nutzer, typ, vonIso, bisIso };
+
   const targetUserId = nutzerToUserId(nutzer);
   if (cloudIsPIF && cloudFileUrl && logData?.userId && targetUserId && targetUserId !== logData.userId) {
     const pairMonth = monthFromIso(vonIso);
     const creds     = getCloudCreds();
     if (pairMonth && creds) {
-      _saveEntriesToCloudPif(targetUserId, pairMonth, [
-        { id: genId(), nutzer, typ, aktion: 'start', zeitstempel: vonIso },
-        { id: genId(), nutzer, typ, aktion: 'stop',  zeitstempel: bisIso, dauer_ms: durMs },
-      ], creds).catch(() => {});
+      _saveEntriesToCloudPif(targetUserId, pairMonth, pairEntries(), creds, ensureAnw).catch(() => {});
       return;
     }
   }
+
+  const plan = planAnwesenheitCoverage(logData?.log, nutzer, typ, vonIso, bisIso);
   commit(() => {
-    logData.log.push(
-      { id: genId(), nutzer, typ, aktion: 'start', zeitstempel: vonIso },
-      { id: genId(), nutzer, typ, aktion: 'stop',  zeitstempel: bisIso, dauer_ms: durMs }
-    );
+    logData.log.push(...pairEntries(), ...plan.add);
+    for (const u of plan.update) {
+      const e = logData.log.find(x => sameEntryId(x.id, u.id));
+      if (e) Object.assign(e, u);
+    }
   });
 }
 function addSingle(nutzer, typ, aktion, zeitstempel) {
@@ -1594,6 +1694,226 @@ suite('Suite – sortByTimestamp');
     { id: 'c', zeitstempel: TSB },
   ];
   eq('stabil bei gleichem Zeitstempel', ['b', 'a', 'c'], sortByTimestamp(tie).map(e => e.id));
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Suite 21 – planAnwesenheitCoverage: Anwesenheit ergänzen / erweitern
+// ═══════════════════════════════════════════════════════════════════════════════
+suite('Suite 21 – planAnwesenheitCoverage');
+{
+  localStorage.setItem('lgc_cloud_types', JSON.stringify([
+    { logType: 'anwesenheit',     autoStartKeys: [] },
+    { logType: 'helfer',          autoStartKeys: ['anwesenheit'] },
+    { logType: 'wachdienst',      autoStartKeys: ['anwesenheit'] },
+    { logType: 'ausbildung',      autoStartKeys: [] },
+  ]));
+
+  const D = '2026-04-11T';
+  const t = hhmm => `${D}${hhmm}:00.000Z`;
+  // Anwesenheits-Paar für Person P
+  const anw = (idStart, von, bis, nutzer = 'Anna') => ([
+    { id: idStart,     nutzer, typ: 'anwesenheit', aktion: 'start', zeitstempel: t(von) },
+    { id: idStart + 1, nutzer, typ: 'anwesenheit', aktion: 'stop',  zeitstempel: t(bis),
+      dauer_ms: new Date(t(bis)) - new Date(t(von)) },
+  ]);
+
+  // 21-1: keine Anwesenheit vorhanden → neues Paar
+  (() => {
+    const p = planAnwesenheitCoverage([], 'Anna', 'helfer', t('10:00'), t('14:00'));
+    eq('21-1: neues Anwesenheits-Paar', 2, p.add.length);
+    eq('21-1: keine Updates',           0, p.update.length);
+    eq('21-1: Start = von',  t('10:00'), p.add[0].zeitstempel);
+    eq('21-1: Stop = bis',   t('14:00'), p.add[1].zeitstempel);
+    eq('21-1: dauer_ms',     4 * 3600000, p.add[1].dauer_ms);
+  })();
+
+  // 21-2: Anwesenheit deckt Fenster vollständig ab → nichts tun (der gemeldete Bug)
+  (() => {
+    const p = planAnwesenheitCoverage(anw(1, '08:00', '18:00'), 'Anna', 'helfer', t('10:00'), t('14:00'));
+    eq('21-2: kein neues Paar', 0, p.add.length);
+    eq('21-2: kein Update',     0, p.update.length);
+  })();
+
+  // 21-3: Anwesenheit exakt deckungsgleich → nichts tun
+  (() => {
+    const p = planAnwesenheitCoverage(anw(1, '10:00', '14:00'), 'Anna', 'helfer', t('10:00'), t('14:00'));
+    eq('21-3: exakt gleich → kein Paar',   0, p.add.length);
+    eq('21-3: exakt gleich → kein Update', 0, p.update.length);
+  })();
+
+  // 21-4: Anwesenheit beginnt zu spät → Start vorziehen statt zweitem Block
+  (() => {
+    const p = planAnwesenheitCoverage(anw(1, '11:00', '18:00'), 'Anna', 'helfer', t('10:00'), t('14:00'));
+    const byId = Object.fromEntries(p.update.map(e => [e.id, e]));
+    eq('21-4: kein neues Paar',   0, p.add.length);
+    eq('21-4: Start vorgezogen',  t('10:00'), byId[1]?.zeitstempel);
+    eq('21-4: Stop unverändert',  t('18:00'), byId[2]?.zeitstempel);
+    eq('21-4: dauer_ms angepasst', 8 * 3600000, byId[2]?.dauer_ms);
+  })();
+
+  // 21-5: Anwesenheit endet zu früh → Stop verlängern, dauer_ms neu
+  (() => {
+    const p = planAnwesenheitCoverage(anw(1, '08:00', '12:00'), 'Anna', 'helfer', t('10:00'), t('14:00'));
+    eq('21-5: kein neues Paar',    0, p.add.length);
+    eq('21-5: ein Update (Stop)',  1, p.update.length);
+    eq('21-5: Update-Id = Stop',   2, p.update[0].id);
+    eq('21-5: Stop verlängert',    t('14:00'), p.update[0].zeitstempel);
+    eq('21-5: dauer_ms neu',       6 * 3600000, p.update[0].dauer_ms);
+  })();
+
+  // 21-6: beidseitig zu kurz → Start und Stop erweitern
+  (() => {
+    const p = planAnwesenheitCoverage(anw(1, '11:00', '12:00'), 'Anna', 'helfer', t('10:00'), t('14:00'));
+    eq('21-6: kein neues Paar', 0, p.add.length);
+    eq('21-6: zwei Updates',    2, p.update.length);
+    const byId = Object.fromEntries(p.update.map(e => [e.id, e]));
+    eq('21-6: Start vorgezogen', t('10:00'), byId[1]?.zeitstempel);
+    eq('21-6: Stop verlängert',  t('14:00'), byId[2]?.zeitstempel);
+    eq('21-6: dauer_ms neu',     4 * 3600000, byId[2]?.dauer_ms);
+  })();
+
+  // 21-7: gar keine Überlappung → neues Paar (bestehender Block bleibt unangetastet)
+  (() => {
+    const p = planAnwesenheitCoverage(anw(1, '06:00', '09:00'), 'Anna', 'helfer', t('10:00'), t('14:00'));
+    eq('21-7: neues Paar',   2, p.add.length);
+    eq('21-7: kein Update',  0, p.update.length);
+  })();
+
+  // 21-8: offener Anwesenheits-Block (start ohne stop) → gilt als abgedeckt, kein Stop erfunden
+  (() => {
+    const entries = [{ id: 9, nutzer: 'Anna', typ: 'anwesenheit', aktion: 'start', zeitstempel: t('09:00') }];
+    const p = planAnwesenheitCoverage(entries, 'Anna', 'helfer', t('10:00'), t('14:00'));
+    eq('21-8: kein neues Paar', 0, p.add.length);
+    eq('21-8: kein Update',     0, p.update.length);
+  })();
+
+  // 21-9: offener Block der zu spät beginnt → Start vorziehen, aber keinen Stop ergänzen
+  (() => {
+    const entries = [{ id: 9, nutzer: 'Anna', typ: 'anwesenheit', aktion: 'start', zeitstempel: t('11:00') }];
+    const p = planAnwesenheitCoverage(entries, 'Anna', 'helfer', t('10:00'), t('14:00'));
+    eq('21-9: kein neues Paar',  0, p.add.length);
+    eq('21-9: Start vorgezogen', t('10:00'), p.update[0]?.zeitstempel);
+    ok('21-9: kein Stop erzeugt', !p.add.some(e => e.aktion === 'stop'));
+  })();
+
+  // 21-10: Typ ohne autoStartKeys → nichts
+  (() => {
+    const p = planAnwesenheitCoverage([], 'Anna', 'ausbildung', t('10:00'), t('14:00'));
+    eq('21-10: ausbildung → kein Paar',   0, p.add.length);
+    eq('21-10: ausbildung → kein Update', 0, p.update.length);
+  })();
+
+  // 21-11: Anwesenheit selbst → nie ergänzen
+  (() => {
+    const p = planAnwesenheitCoverage([], 'Anna', 'anwesenheit', t('10:00'), t('14:00'));
+    eq('21-11: anwesenheit → kein Paar', 0, p.add.length);
+  })();
+
+  // 21-12: Anwesenheit einer anderen Person zählt nicht
+  (() => {
+    const p = planAnwesenheitCoverage(anw(1, '08:00', '18:00', 'Ben'), 'Anna', 'helfer', t('10:00'), t('14:00'));
+    eq('21-12: fremde Anwesenheit ignoriert', 2, p.add.length);
+  })();
+
+  // 21-13: Tombstone (deleted) zählt nicht
+  (() => {
+    const entries = anw(1, '08:00', '18:00').map(e => ({ ...e, deleted: true }));
+    const p = planAnwesenheitCoverage(entries, 'Anna', 'helfer', t('10:00'), t('14:00'));
+    eq('21-13: gelöschte Anwesenheit ignoriert', 2, p.add.length);
+  })();
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Suite 22 – addPair: Anwesenheits-Prüfung gegen die richtige Datenbasis
+// ═══════════════════════════════════════════════════════════════════════════════
+suite('Suite 22 – addPair: Anwesenheit gegen Ziel-PIF statt geladener Datei');
+{
+  const D = '2026-04-11T';
+  const t = hhmm => `${D}${hhmm}:00.000Z`;
+  const anwFor = (nutzer, idStart, von, bis) => ([
+    { id: idStart,     nutzer, typ: 'anwesenheit', aktion: 'start', zeitstempel: t(von) },
+    { id: idStart + 1, nutzer, typ: 'anwesenheit', aktion: 'stop',  zeitstempel: t(bis),
+      dauer_ms: new Date(t(bis)) - new Date(t(von)) },
+  ]);
+
+  // 22-1: Fremdperson, Ziel-PIF hat bereits eine deckende Anwesenheit → keine zweite anlegen
+  (() => {
+    cloudIsPIF = true; cloudFileUrl = '/pif/anna_mueller.json'; _savedPifCalls = [];
+    _testCreds = { url: '', user: 'u', pass: 'p' };
+    _testCloudPif = { ben_schulz: anwFor('Ben Schulz', 101, '08:00', '18:00') };
+    initLogData([]); logData.userId = 'anna_mueller';
+    addPair('Ben Schulz', 'helfer', t('10:00'), t('14:00'));
+    const sent = _savedPifCalls[0]?.entries || [];
+    eq('22-1: nur das Helfer-Paar geschrieben', 2, sent.length);
+    ok('22-1: keine neue Anwesenheit', !sent.some(e => e.typ === 'anwesenheit'));
+  })();
+
+  // 22-2: Fremdperson, Ziel-PIF ohne Anwesenheit → Anwesenheit ergänzen
+  (() => {
+    cloudIsPIF = true; cloudFileUrl = '/pif/anna_mueller.json'; _savedPifCalls = [];
+    _testCreds = { url: '', user: 'u', pass: 'p' };
+    _testCloudPif = { ben_schulz: [] };
+    initLogData([]); logData.userId = 'anna_mueller';
+    addPair('Ben Schulz', 'helfer', t('10:00'), t('14:00'));
+    const sent = _savedPifCalls[0]?.entries || [];
+    eq('22-2: Helfer-Paar + Anwesenheits-Paar', 4, sent.length);
+    eq('22-2: zwei Anwesenheits-Einträge', 2, sent.filter(e => e.typ === 'anwesenheit').length);
+  })();
+
+  // 22-3: Fremdperson, Anwesenheit im Ziel-PIF zu kurz → bestehender Eintrag wird erweitert
+  (() => {
+    cloudIsPIF = true; cloudFileUrl = '/pif/anna_mueller.json'; _savedPifCalls = [];
+    _testCreds = { url: '', user: 'u', pass: 'p' };
+    _testCloudPif = { ben_schulz: anwFor('Ben Schulz', 201, '10:00', '12:00') };
+    initLogData([]); logData.userId = 'anna_mueller';
+    addPair('Ben Schulz', 'helfer', t('10:00'), t('14:00'));
+    const sent = _savedPifCalls[0]?.entries || [];
+    const upd  = sent.find(e => e.typ === 'anwesenheit' && e.aktion === 'stop');
+    eq('22-3: kein zweites Anwesenheits-Paar', 1, sent.filter(e => e.typ === 'anwesenheit').length);
+    eq('22-3: bestehende Id beibehalten',      202, upd?.id);
+    eq('22-3: Stop verlängert',                t('14:00'), upd?.zeitstempel);
+  })();
+
+  // 22-4: eigener PIF, Anwesenheit bereits im geladenen Log → nichts ergänzen
+  (() => {
+    cloudIsPIF = true; cloudFileUrl = '/pif/anna_mueller.json'; _savedPifCalls = [];
+    _testCreds = { url: '', user: 'u', pass: 'p' };
+    initLogData(anwFor('Anna Müller', 301, '08:00', '18:00'));
+    logData.userId = 'anna_mueller';
+    addPair('Anna Müller', 'helfer', t('10:00'), t('14:00'));
+    eq('22-4: nur Helfer-Paar dazu', 4, logData.log.length);
+    eq('22-4: weiterhin ein Anwesenheits-Paar', 2,
+       logData.log.filter(e => e.typ === 'anwesenheit').length);
+  })();
+
+  // 22-5: eigener PIF ohne Anwesenheit → Anwesenheit ergänzen
+  (() => {
+    cloudIsPIF = true; cloudFileUrl = '/pif/anna_mueller.json'; _savedPifCalls = [];
+    _testCreds = { url: '', user: 'u', pass: 'p' };
+    initLogData([]); logData.userId = 'anna_mueller';
+    addPair('Anna Müller', 'helfer', t('10:00'), t('14:00'));
+    eq('22-5: Helfer-Paar + Anwesenheits-Paar', 4, logData.log.length);
+    eq('22-5: zwei Anwesenheits-Einträge', 2,
+       logData.log.filter(e => e.typ === 'anwesenheit').length);
+  })();
+
+  // 22-6: eigener PIF, Anwesenheit zu kurz → bestehender Eintrag erweitert, kein zweiter Block
+  (() => {
+    cloudIsPIF = true; cloudFileUrl = '/pif/anna_mueller.json'; _savedPifCalls = [];
+    _testCreds = { url: '', user: 'u', pass: 'p' };
+    initLogData(anwFor('Anna Müller', 401, '11:00', '12:00'));
+    logData.userId = 'anna_mueller';
+    addPair('Anna Müller', 'helfer', t('10:00'), t('14:00'));
+    eq('22-6: keine zusätzlichen Anwesenheits-Einträge', 2,
+       logData.log.filter(e => e.typ === 'anwesenheit').length);
+    const s = logData.log.find(e => e.id === 401);
+    const p = logData.log.find(e => e.id === 402);
+    eq('22-6: Start vorgezogen', t('10:00'), s?.zeitstempel);
+    eq('22-6: Stop verlängert',  t('14:00'), p?.zeitstempel);
+    eq('22-6: dauer_ms neu',     4 * 3600000, p?.dauer_ms);
+  })();
+
+  cloudIsPIF = false; cloudFileUrl = null; _testCreds = null; _testCloudPif = {};
 }
 
 render();

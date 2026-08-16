@@ -72,7 +72,7 @@ für jede ausgewählte Person:
 ### Invarianten
 
 - `addPair()` und `addSingle()` bleiben **vollständig unverändert**
-- Anwesenheits-Autoergänzung (`_anwesenheitNeeded`) wird pro Person unabhängig ausgeführt
+- Anwesenheits-Autoergänzung (`planAnwesenheitCoverage`, früher `_anwesenheitNeeded`) wird pro Person unabhängig ausgeführt
 - Cross-Monat PIF-Writes laufen pro Person unabhängig (bestehende Logik in `addPair`)
 - Jeder `addPair`/`addSingle`-Aufruf erzeugt einen separaten Undo-Schritt (bestehendes Verhalten von `commit()`)
 

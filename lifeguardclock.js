@@ -1282,7 +1282,7 @@ function syncDashboard() {
       startBtn.disabled = false;
       startBtn.classList.add('extend-mode');
       if (icon) icon.textContent = '↺';
-      if (lbl)  lbl.textContent  = 'Neue Schicht';
+      if (lbl)  lbl.textContent  = 'Verlängern';
     } else if (inCooldown) {
       startBtn.disabled = true;
       startBtn.classList.remove('extend-mode');

@@ -1658,32 +1658,100 @@ function commit(fn) {
   renderAll();
 }
 
-// Prüft ob beim Hinzufügen eines Paares automatisch ein Anwesenheits-Paar ergänzt werden soll.
-// Bedingung: Typ hat autoStartKeys mit 'anwesenheit', und es existiert noch kein Anwesenheits-Paar
-// das das komplette Zeitfenster [vonIso, bisIso] abdeckt.
-function _anwesenheitNeeded(nutzer, typ, vonIso, bisIso) {
-  if (typ === 'anwesenheit') return false;
-  let fullConfig = [];
-  try {
-    fullConfig = JSON.parse(localStorage.getItem('lgc_cloud_types') || '[]');
-    if (!fullConfig.length) fullConfig = JSON.parse(localStorage.getItem('lgc_type_config') || '[]');
-  } catch {}
-  if (!fullConfig.find(t => t.logType === typ)?.autoStartKeys?.includes('anwesenheit')) return false;
+// Paart Anwesenheits-Einträge chronologisch zu Blöcken. Ein Start ohne Stop bleibt
+// als offener Block erhalten (stop: null), verwaiste Stops werden ignoriert.
+function _anwBlocks(anwEntries) {
+  const sorted = [...anwEntries].sort((a, b) => new Date(a.zeitstempel) - new Date(b.zeitstempel));
+  const blocks = [];
+  let open = null;
+  for (const e of sorted) {
+    if (e.aktion === 'start') {
+      if (open) blocks.push({ start: open, stop: null });   // Doppel-Start → vorheriger bleibt offen
+      open = e;
+    } else if (open) {
+      blocks.push({ start: open, stop: e });
+      open = null;
+    }
+  }
+  if (open) blocks.push({ start: open, stop: null });
+  return blocks;
+}
+
+// Plant, wie die Anwesenheit für ein neues Dienst-Zeitfenster sichergestellt wird.
+// `entries` ist die Datenbasis, in der der Dienst landet (geladenes Log ODER der
+// frisch geholte Ziel-PIF) — deshalb als Parameter statt Zugriff auf logData.
+// Semantik: eine überlappende Anwesenheit gilt als vorhanden; deckt sie das Fenster
+// nicht komplett ab, wird sie erweitert statt einen zweiten Block anzulegen.
+// Gibt { add: [neue Einträge], update: [geänderte Kopien bestehender Einträge] } zurück.
+function planAnwesenheitCoverage(entries, nutzer, typ, vonIso, bisIso) {
+  const plan = { add: [], update: [] };
+  if (typ === 'anwesenheit' || !getServiceTypes().has(typ)) return plan;
+
   const vonMs = new Date(vonIso).getTime();
   const bisMs = new Date(bisIso).getTime();
-  const anwLog = (logData.log || []).filter(e => !e.deleted && e.nutzer === nutzer && e.typ === 'anwesenheit');
-  const starts = anwLog.filter(e => e.aktion === 'start').sort((a, b) => new Date(a.zeitstempel) - new Date(b.zeitstempel));
-  const stops  = anwLog.filter(e => e.aktion === 'stop') .sort((a, b) => new Date(a.zeitstempel) - new Date(b.zeitstempel));
-  for (const s of starts) {
-    if (new Date(s.zeitstempel).getTime() > vonMs) break;
-    const paired = stops.find(e => new Date(e.zeitstempel).getTime() > new Date(s.zeitstempel).getTime());
-    if (paired && new Date(paired.zeitstempel).getTime() >= bisMs) return false; // bereits abgedeckt
+  if (!(bisMs > vonMs)) return plan;
+
+  const blocks = _anwBlocks((entries || []).filter(
+    e => !e.deleted && e.nutzer === nutzer && e.typ === 'anwesenheit'));
+
+  const overlapping = blocks.filter(b => {
+    const s = new Date(b.start.zeitstempel).getTime();
+    const t = b.stop ? new Date(b.stop.zeitstempel).getTime() : Infinity;
+    return s < bisMs && t > vonMs;
+  }).sort((a, b) => new Date(a.start.zeitstempel) - new Date(b.start.zeitstempel));
+
+  if (!overlapping.length) {
+    plan.add.push(
+      { id: genId(), nutzer, typ: 'anwesenheit', aktion: 'start', zeitstempel: vonIso },
+      { id: genId(), nutzer, typ: 'anwesenheit', aktion: 'stop',  zeitstempel: bisIso, dauer_ms: bisMs - vonMs }
+    );
+    return plan;
   }
-  return true;
+
+  // Ränder auf das Dienstfenster ausdehnen; ein offener Block bekommt keinen Stop
+  // angedichtet (die Person ist laut Datenlage noch anwesend).
+  const patched = new Map();
+  const patch = e => {
+    const key = String(e.id);
+    if (!patched.has(key)) patched.set(key, { ...e });
+    return patched.get(key);
+  };
+  const first = overlapping[0];
+  const last  = overlapping[overlapping.length - 1];
+
+  if (new Date(first.start.zeitstempel).getTime() > vonMs) patch(first.start).zeitstempel = vonIso;
+  if (last.stop && new Date(last.stop.zeitstempel).getTime() < bisMs) patch(last.stop).zeitstempel = bisIso;
+
+  for (const b of new Set([first, last])) {
+    if (!b.stop) continue;
+    const sIso = (patched.get(String(b.start.id)) || b.start).zeitstempel;
+    const tIso = (patched.get(String(b.stop.id))  || b.stop ).zeitstempel;
+    const dur  = new Date(tIso) - new Date(sIso);
+    if (patched.has(String(b.start.id)) || patched.has(String(b.stop.id))) {
+      if (b.stop.dauer_ms !== dur) patch(b.stop).dauer_ms = dur;
+    }
+  }
+
+  plan.update = [...patched.values()];
+  return plan;
+}
+
+// Toast-Zusatz für das Ergebnis der Anwesenheits-Prüfung.
+function _anwSuffix(info) {
+  if (info?.added)    return ' (+ Anwesenheit)';
+  if (info?.extended) return ' (Anwesenheit erweitert)';
+  return '';
 }
 
 function addPair(nutzer, typ, vonIso, bisIso) {
   const durMs = new Date(bisIso) - new Date(vonIso);
+  const pairEntries = () => ([
+    { id: genId(), nutzer, typ, aktion: 'start', zeitstempel: vonIso },
+    { id: genId(), nutzer, typ, aktion: 'stop',  zeitstempel: bisIso, dauer_ms: durMs },
+  ]);
+  // Die Anwesenheits-Prüfung braucht die Daten der Zieldatei. Bei Cloud-Zielen liegen
+  // die erst nach dem GET vor, deshalb entscheidet dort _saveEntriesToCloudPif.
+  const ensureAnw = { nutzer, typ, vonIso, bisIso };
 
   // PIF-Modus: Einträge für eine andere Person direkt in deren PIF schreiben
   const targetUserId = nutzerToUserId(nutzer);
@@ -1691,23 +1759,12 @@ function addPair(nutzer, typ, vonIso, bisIso) {
     const pairMonth = monthFromIso(vonIso);
     const creds     = getCloudCreds();
     if (pairMonth && creds) {
-      const addAnw = _anwesenheitNeeded(nutzer, typ, vonIso, bisIso);
-      const entries = [
-        { id: genId(), nutzer, typ, aktion: 'start', zeitstempel: vonIso },
-        { id: genId(), nutzer, typ, aktion: 'stop',  zeitstempel: bisIso, dauer_ms: durMs },
-      ];
-      if (addAnw) entries.push(
-        { id: genId(), nutzer, typ: 'anwesenheit', aktion: 'start', zeitstempel: vonIso },
-        { id: genId(), nutzer, typ: 'anwesenheit', aktion: 'stop',  zeitstempel: bisIso, dauer_ms: durMs }
-      );
-      _saveEntriesToCloudPif(targetUserId, pairMonth, entries, creds)
-        .then(() => showToast(`Paar für ${nutzer} in ${pairMonth}-PIF gespeichert${addAnw ? ' (+ Anwesenheit)' : ''}`))
+      _saveEntriesToCloudPif(targetUserId, pairMonth, pairEntries(), creds, ensureAnw)
+        .then(info => showToast(`Paar für ${nutzer} in ${pairMonth}-PIF gespeichert${_anwSuffix(info)}`))
         .catch(e => showToast(`Fehler für ${nutzer}: ` + e.message));
       return;
     }
   }
-
-  const addAnw = _anwesenheitNeeded(nutzer, typ, vonIso, bisIso);
 
   // Feature: Paar in richtigen Monats-PIF schreiben wenn Monat ≠ geladener File
   const pairMonth   = monthFromIso(vonIso);
@@ -1716,31 +1773,22 @@ function addPair(nutzer, typ, vonIso, bisIso) {
   const creds       = getCloudCreds();
 
   if (loadedMonth && pairMonth && pairMonth !== loadedMonth && userId && creds) {
-    const entries = [
-      { id: genId(), nutzer, typ, aktion: 'start', zeitstempel: vonIso },
-      { id: genId(), nutzer, typ, aktion: 'stop',  zeitstempel: bisIso, dauer_ms: durMs },
-    ];
-    if (addAnw) entries.push(
-      { id: genId(), nutzer, typ: 'anwesenheit', aktion: 'start', zeitstempel: vonIso },
-      { id: genId(), nutzer, typ: 'anwesenheit', aktion: 'stop',  zeitstempel: bisIso, dauer_ms: durMs }
-    );
-    _saveEntriesToCloudPif(userId, pairMonth, entries, creds)
-      .then(() => showToast(`Paar in ${pairMonth}-PIF gespeichert${addAnw ? ' (+ Anwesenheit)' : ''}`))
+    _saveEntriesToCloudPif(userId, pairMonth, pairEntries(), creds, ensureAnw)
+      .then(info => showToast(`Paar in ${pairMonth}-PIF gespeichert${_anwSuffix(info)}`))
       .catch(e => showToast('Fehler beim Speichern: ' + e.message));
     return;
   }
 
+  const plan = planAnwesenheitCoverage(logData?.log, nutzer, typ, vonIso, bisIso);
   commit(() => {
-    logData.log.push(
-      { id: genId(), nutzer, typ, aktion: 'start', zeitstempel: vonIso },
-      { id: genId(), nutzer, typ, aktion: 'stop',  zeitstempel: bisIso, dauer_ms: durMs }
-    );
-    if (addAnw) logData.log.push(
-      { id: genId(), nutzer, typ: 'anwesenheit', aktion: 'start', zeitstempel: vonIso },
-      { id: genId(), nutzer, typ: 'anwesenheit', aktion: 'stop',  zeitstempel: bisIso, dauer_ms: durMs }
-    );
+    logData.log.push(...pairEntries(), ...plan.add);
+    for (const u of plan.update) {
+      const e = logData.log.find(x => sameEntryId(x.id, u.id));
+      if (e) Object.assign(e, u);
+    }
   });
-  if (addAnw) showToast('Anwesenheit automatisch ergänzt');
+  if (plan.add.length)         showToast('Anwesenheit automatisch ergänzt');
+  else if (plan.update.length) showToast('Bestehende Anwesenheit erweitert');
 }
 
 // Holt einen Monats-PIF aus der Cloud (erstellt ihn falls nicht vorhanden) und fügt Einträge hinzu.
@@ -1749,7 +1797,11 @@ function addPair(nutzer, typ, vonIso, bisIso) {
 // Schließt das Race-Window zwischen GET und PUT analog zu saveToCloud / savePifHrefs.
 // mergeWithFreshCloud dedupliziert automatisch (Tablet-Push während unserer Operation
 // bleibt erhalten, Doppelklick/Retry kommt nicht zu Duplikaten).
-async function _saveEntriesToCloudPif(userId, month, entries, creds) {
+// `ensureAnw` = { nutzer, typ, vonIso, bisIso } prüft die Anwesenheits-Abdeckung gegen
+// den frisch geholten Ziel-PIF (nicht gegen die im Editor geladene Datei — die gehört
+// zu einem anderen Nutzer/Monat und würde immer "keine Anwesenheit vorhanden" liefern).
+// Gibt { added, extended } zurück.
+async function _saveEntriesToCloudPif(userId, month, entries, creds, ensureAnw = null) {
   const base = cloudDavBase(creds);
   const auth = cloudAuth(creds);
   const url  = `${base}/lgc_pif_${userId}_${month}.json`;
@@ -1767,9 +1819,20 @@ async function _saveEntriesToCloudPif(userId, month, entries, creds) {
     throw new Error(`HTTP ${r.status}`);
   }
 
+  const info = { added: 0, extended: 0 };
+  let outEntries = entries;
+  if (ensureAnw) {
+    const plan = planAnwesenheitCoverage(
+      freshEntries, ensureAnw.nutzer, ensureAnw.typ, ensureAnw.vonIso, ensureAnw.bisIso);
+    // plan.update trägt die Ids bestehender Einträge → mergeWithFreshCloud ersetzt sie.
+    outEntries  = [...entries, ...plan.add, ...plan.update];
+    info.added    = plan.add.length / 2;
+    info.extended = plan.update.length ? 1 : 0;
+  }
+
   // 3-way merge: snapshot leer → keine Deletes, nur Adds; freshEntries bleibt
   // vollständig erhalten (inkl. evtl. zwischenzeitlicher Tablet-Pushes).
-  pif.entries = mergeWithFreshCloud(freshEntries, entries, []);
+  pif.entries = mergeWithFreshCloud(freshEntries, outEntries, []);
 
   const putR = await fetch(url, {
     method: 'PUT',
@@ -1777,6 +1840,7 @@ async function _saveEntriesToCloudPif(userId, month, entries, creds) {
     body: JSON.stringify(buildPifOutput(pif), null, 2),
   });
   if (!putR.ok) throw new Error(`PUT HTTP ${putR.status}`);
+  return info;
 }
 
 function addSingle(nutzer, typ, aktion, zeitstempel) {
