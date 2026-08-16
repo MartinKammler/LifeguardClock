@@ -1,85 +1,73 @@
-# Release Notes – LifeguardClock v1.5.1
+# Release Notes – LifeguardClock v1.5.2
 
-## Bugfix-Release: App-Start-Crash bei voller localStorage-Quota + UTC-Anzeige im Admin-Edit-Modal
+## Editor: Anwesenheit wird erweitert statt verdoppelt + Button „Verlängern"
 
 ---
 
-Reines Bugfix-Release mit zwei Fixes in der Stempeluhr. Der wichtigere behebt einen
-Produktionsausfall: Nach mehreren Wochen Saisonbetrieb lief der localStorage voll und
-die App startete nicht mehr (eingefrorene Uhr, totes PIN-Pad). Der zweite behebt einen
-Zeitzonen-Fehler im Edit-Modal des Admin-Tabs. Keine Konfigurationsänderung nötig.
+Kleines Release mit einer spürbaren Verbesserung im Editor und einer Umbenennung in der
+Stempeluhr. Keine Konfigurationsänderung nötig, keine Datenmigration.
 
-## Was behoben ist
+## Was neu ist
 
-### 1. Volle localStorage-Quota killt den App-Start (Produktionsausfall 20.–22.07.)
+### 1. Editor: bestehende Anwesenheit wird ausgedehnt
 
-Die Stempeluhr schreibt bei jedem Start und jeder Änderung ein lokales Tages-Backup
-(`lgc_backup_JJJJ-MM-TT`) — eine Voll-Kopie des Monatslogs, in der Saison ~100 KB pro
-Tag. Diese Backups wurden **nie gelöscht**: Nach ~10 Wochen Betrieb war die
-localStorage-Quota der WebView (~10 MB) erschöpft.
+Trägt man im Editor ein Dienst-Paar nach (Wachdienst oder Sanitätsdienst), ergänzt der
+Editor automatisch die zugehörige Anwesenheit. Bisher galt dabei streng „vorhanden oder
+nicht": War eine Anwesenheit da, die das Dienstfenster nur **teilweise** abdeckte, legte
+der Editor ein **zweites** Anwesenheits-Paar an — die Person war danach doppelt anwesend,
+und die Stundenauswertung zählte den überlappenden Teil zweimal.
 
-Der Backup-Aufruf beim App-Start lief ungeschützt im Top-Level des Scripts. Der
-`QuotaExceededError` brach damit die **komplette App-Initialisierung** ab, bevor
-Uhr-Timer und Keypad-Listener registriert waren. Sichtbares Fehlerbild:
+Jetzt wird die vorhandene Anwesenheit stattdessen **auf das Dienstfenster ausgedehnt**:
 
-- Uhr steht dauerhaft bei **00:00:00**, Datum zeigt „Lade..."
-- PIN-Pad wird angezeigt, reagiert aber nicht — **kein Login möglich**
+| Ausgangslage | Nachgetragener Dienst | Ergebnis |
+|---|---|---|
+| Keine Anwesenheit | 14:00–16:00 | Neues Anwesenheits-Paar 14:00–16:00 → Toast „Anwesenheit automatisch ergänzt" |
+| Anwesenheit 14:30–15:30 | 14:00–16:00 | Bestehender Block wird auf 14:00–16:00 gezogen → Toast „Bestehende Anwesenheit erweitert" |
+| Anwesenheit 13:00–17:00 | 14:00–16:00 | Unverändert (bereits abgedeckt) |
+| Anwesenheit offen ab 14:00 | 14:00–16:00 | Start ggf. vorgezogen, **kein** Stop ergänzt — die Person gilt weiter als anwesend |
 
-Fix:
+Die `dauer_ms` des angepassten Blocks wird mitgeführt. Mehrere überlappende Blöcke werden
+nicht zusammengelegt, es werden nur die äußeren Ränder auf das Dienstfenster gezogen.
 
-| Änderung | Wirkung |
-|---|---|
-| `pruneOldBackups()` | Nur die neuesten **7 Tages-Backups** bleiben erhalten (~800 KB statt unbegrenzt) |
-| `try/catch` um das Backup-Schreiben | Ein Quota-Fehler kann den App-Start nie wieder abbrechen |
-| Notfall-Prune + Retry | Ist die Quota trotz Retention voll, werden alle Backups geopfert und einmal neu geschrieben — das Backup ist verzichtbar, der App-Start nicht |
+### 2. Editor: Prüfung gegen die richtige Datei
 
-Die Monatslogs (`lgc_log_*`), Nutzerliste und Cloud-Konfiguration sind von der
-Aufräumlogik nicht betroffen.
+Beim Nachtragen in einen **fremden PIF** (andere Person) oder einen **anderen Monat** prüfte
+der Editor die Anwesenheits-Abdeckung gegen die gerade geladene Datei — die aber zu einem
+anderen Nutzer bzw. Monat gehört. Ergebnis war dort systematisch „keine Anwesenheit
+vorhanden", also ein zusätzliches Anwesenheits-Paar, selbst wenn im Ziel-PIF längst eines
+stand. Die Prüfung läuft jetzt gegen den frisch aus der Cloud geholten **Ziel-PIF**, also
+gegen die Daten, in denen der Eintrag tatsächlich landet.
 
-### 2. Edit-Modal: Anzeige in lokaler Zeit
+### 3. Stempeluhr: Button heißt wieder „Verlängern"
 
-Im Admin-Tab der Stempeluhr („Bearbeiten" bei einem Nutzer) wurden die Zeitstempel im
-Bearbeitungs-Modal bisher in **UTC** angezeigt, beim Speichern aber als **lokale Zeit**
-interpretiert:
-
-- Ein Stempel um **19:00 Uhr** (Sommerzeit) erschien im Modal als „17:00".
-- Wer relativ zum angezeigten Wert korrigierte (z. B. „5 Minuten später" → 17:05 eingab),
-  speicherte real **17:05 statt 19:05** — eine Verschiebung um den Zeitzonen-Offset
-  (2 h während der Sommerzeit) bei jeder Korrektur.
-
-Jetzt zeigt das Feld die **lokale Zeit sekundengenau** an (neue Funktion
-`isoToLocalInput`, analog zur bereits korrekten Implementierung im Editor). Der
-Speicherweg war korrekt und bleibt unverändert; unverändertes Öffnen + Speichern
-verschiebt nichts.
-
-**Hinweis:** Bereits über das Modal „korrigierte" Einträge aus der Vergangenheit können
-um 1–2 h verschoben sein — bei Bedarf im Editor prüfen (betrifft nur manuell im
-Admin-Modal geänderte Zeitstempel, nicht normale Stempelungen).
+Der Button einer laufenden Session mit Zeitlimit (Wachdienst 2 h, Sanitätsdienst 6 h) heißt
+statt „Neue Schicht" wieder **„Verlängern"** — kürzer und im Betrieb eindeutiger. Das
+Verhalten ist unverändert: Stop + sofortiger Start zum selben Zeitstempel (beide mit
+`extend: true`, in der Auswertung eine durchgehende Laufzeit), Timer startet neu, ein
+gesetzter Cooldown wird zurückgesetzt.
 
 ## Tests
 
-Neun neue Regressionstests: fünf für Backup-Retention und Quota-Resilienz (Suite
-„writeLocalBackup"), vier für die lokale Zeitanzeige (Suite „isoToLocalInput", inkl.
-verlustfreiem Anzeige→Speichern-Roundtrip). Test-Mock `localStorage` um
-`key()`/`length` ergänzt. Alle Suiten grün (806 Tests).
+Neue Suite im Editor zur Anwesenheits-Abdeckung: Blockbildung (inkl. Doppel-Start und
+verwaistem Stop), Rand-Erweiterung links und rechts, offener Block ohne Stop,
+`dauer_ms`-Nachführung sowie Nicht-Dienst-Typen ohne Autoergänzung. Alle Suiten grün
+(856 Tests, davon 288 im Editor).
 
 ## Service Worker
 
-`CACHE_NAME` wird automatisch aus `APP_VERSION` abgeleitet: **`lgc-shell-v1.5.1`**. Beim
+`CACHE_NAME` wird automatisch aus `APP_VERSION` abgeleitet: **`lgc-shell-v1.5.2`**. Beim
 nächsten Laden aktualisiert sich die PWA (ggf. zweimal neu laden, bis der neue Service
 Worker greift).
 
 ## Update / Migration
 
 - Keine Konfigurationsänderung nötig.
-- Betrifft nur die **Stempeluhr**; Dashboard, Editor und Admin-Verwaltung sind unverändert.
-- Auf Geräten, deren localStorage bereits voll ist, greift die Aufräumlogik beim ersten
-  Start der neuen Version automatisch (Notfall-Prune + Retry). Ein manuelles Eingreifen
-  ist nicht nötig.
+- Keine Datenmigration: Die neue Logik greift beim **Nachtragen neuer** Dienst-Paare.
+- Betrifft **Editor** und **Stempeluhr**; Dashboard und Admin-Verwaltung sind unverändert.
 
 ## Bekannte Einschränkungen
 
-- Historisch über das Admin-Modal bearbeitete Zeitstempel werden nicht automatisch
-  rückkorrigiert (siehe Hinweis oben).
-- Lokale Tages-Backups älterer Tage (> 7 Tage) stehen nach dem Update nicht mehr im
-  Admin-Tab „Backups" zur Verfügung — die Monatslogs selbst bleiben vollständig erhalten.
+- Bereits entstandene doppelte Anwesenheits-Blöcke aus früheren Versionen werden **nicht**
+  automatisch bereinigt — bei Bedarf im Editor prüfen und zusammenführen.
+- Überlappende Anwesenheits-Blöcke werden weiterhin nicht verschmolzen; erweitert werden
+  nur die äußeren Ränder des überlappenden Bereichs.

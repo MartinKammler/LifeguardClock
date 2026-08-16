@@ -206,10 +206,10 @@ npm test      # startet installierten Edge/Chrome via puppeteer-core, Exit-Code 
 ## Release
 
 ```powershell
-.\make-release.ps1 -Version "1.5.1"
+.\make-release.ps1 -Version "1.5.2"
 ```
 
-Erzeugt `LifeguardClock-v1.5.1.zip` ohne `config.js`.
+Erzeugt `LifeguardClock-v1.5.2.zip` ohne `config.js`.
 Vor dem Release nur `APP_VERSION` in `version.js` bumpen — `sw.js` leitet `CACHE_NAME` automatisch ab (`lgc-shell-v<APP_VERSION>`).
 
 ---

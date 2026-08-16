@@ -4,6 +4,39 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.5.2] – 2026-08-16
+
+### Geändert
+
+- **Editor: Anwesenheit wird erweitert statt verdoppelt** (`editor-app.js`): Wird ein
+  Dienst-Paar (Wachdienst/Sanitätsdienst) hinzugefügt, das nur teilweise von einer
+  bestehenden Anwesenheit abgedeckt ist, legt der Editor keinen zweiten Anwesenheits-Block
+  mehr an, sondern dehnt die vorhandene Anwesenheit auf das Dienstfenster aus (`dauer_ms`
+  wird mitgezogen). Die alte Prüfung `_anwesenheitNeeded` (bool) ist der Planungsfunktion
+  `planAnwesenheitCoverage` gewichen, die `{ add, update }` liefert. Ein offener
+  Anwesenheits-Block (Start ohne Stop) bekommt weiterhin keinen Stop angedichtet.
+  Toast unterscheidet jetzt „Anwesenheit automatisch ergänzt" und „Bestehende Anwesenheit
+  erweitert".
+
+- **Editor: Anwesenheits-Prüfung gegen die Zieldatei** (`editor-app.js`): Beim Schreiben in
+  einen fremden bzw. anderen Monats-PIF prüft `_saveEntriesToCloudPif` die Abdeckung jetzt
+  gegen den frisch geholten Ziel-PIF (neuer Parameter `ensureAnw`) statt gegen die im Editor
+  geladene Datei. Vorher lieferte die Prüfung dort systematisch „keine Anwesenheit vorhanden",
+  weil die geladene Datei zu einem anderen Nutzer/Monat gehört.
+
+- **Stempeluhr: Button „Verlängern" statt „Neue Schicht"** (`lifeguardclock.js`): Der Button
+  zum Neustarten einer laufenden Session mit `maxDurationMs` (Wachdienst, Sanitätsdienst)
+  heißt wieder „Verlängern" — kürzer und im Betrieb eindeutiger. Verhalten unverändert
+  (Stop + Start zum selben Zeitstempel, beide mit `extend: true`, Cooldown-Reset).
+
+### Tests
+
+- `tests/test_editor.html`: Neue Suite zur Anwesenheits-Abdeckung (Blockbildung inkl.
+  Doppel-Start/verwaister Stop, Rand-Erweiterung links/rechts, offener Block, `dauer_ms`-
+  Nachführung, Nicht-Dienst-Typen). Gesamt 288 Tests grün.
+
+---
+
 ## [1.5.1] – 2026-07-22
 
 ### Behoben
