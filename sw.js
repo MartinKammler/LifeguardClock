@@ -17,6 +17,10 @@ try {
   // version.js nicht ladbar — Cache bekommt einen statischen Namen, manuelle Bumps weiterhin möglich
 }
 const CACHE_NAME = 'lgc-shell-v' + _APP_VERSION_FOR_CACHE;
+// Präfix aller eigenen Caches. Der Cache-Speicher gilt je Herkunft, nicht je
+// Pfad: unter martinkammler.github.io liegen weitere Apps (LifeguardCount).
+// Beim Aufräumen darf nur angefasst werden, was dieses Präfix trägt.
+const CACHE_PREFIX = 'lgc-shell-';
 const APP_SHELL = [
   './LifeguardClock.html',
   './admin.html',
@@ -48,11 +52,11 @@ self.addEventListener('install', event => {
   self.skipWaiting();
 });
 
-// ── Activate: alte Caches löschen ────────────────────────────
+// ── Activate: alte eigene Caches löschen ────────────────────────────
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys().then(keys =>
-      Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k)))
+      Promise.all(keys.filter(k => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME).map(k => caches.delete(k)))
     )
   );
   self.clients.claim();

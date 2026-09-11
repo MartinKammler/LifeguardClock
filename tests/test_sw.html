@@ -70,6 +70,12 @@ const APP_SHELL = [
 // Basename-Matching: kompatibel mit GitHub Pages Subdirectory (z. B. /repo/LifeguardClock.html)
 const APP_SHELL_NAMES = new Set(APP_SHELL.map(p => p.split('/').pop()));
 
+// Aufräum-Logik aus dem activate-Handler (1:1 aus sw.js): nur eigene Caches.
+const CACHE_PREFIX = 'lgc-shell-';
+function sollGeloeschtWerden(name) {
+  return name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME;
+}
+
 // Routing-Logik aus dem fetch-Handler extrahiert (1:1 aus sw.js):
 const SW_ORIGIN = 'https://example.com';
 function classifyRequest(url) {
@@ -124,6 +130,26 @@ await test('APP_SHELL enthält manifest.json', () => {
 await test('APP_SHELL enthält Logo.png', () => {
   assert(APP_SHELL.some(p => p.includes('Logo.png')),
     'APP_SHELL soll Logo.png enthalten');
+});
+
+/* ── Suite: Cache-Aufräumen (activate) ───────────────────────── */
+suite('Cache-Aufräumen (activate)');
+
+await test('alte eigene Caches werden gelöscht', () => {
+  assertEqual(sollGeloeschtWerden('lgc-shell-v1.0.0'), true);
+  assertEqual(sollGeloeschtWerden('lgc-shell-v0'), true);
+});
+
+await test('der aktuelle Cache bleibt', () => {
+  assertEqual(sollGeloeschtWerden(CACHE_NAME), false);
+});
+
+await test('fremde Caches derselben Herkunft bleiben unberührt', () => {
+  // GitHub Pages: martinkammler.github.io beherbergt mehrere Apps, und der
+  // Cache-Speicher gilt je Herkunft. Vorher löschte LifeguardClock beim
+  // Update den Offline-Cache von LifeguardCount.
+  assertEqual(sollGeloeschtWerden('lifeguardcount-0.1.1'), false);
+  assertEqual(sollGeloeschtWerden('workbox-precache-v2'), false);
 });
 
 /* ── Suite 2: Request-Klassifizierung ─────────────────────────── */
