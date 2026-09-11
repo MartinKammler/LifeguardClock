@@ -4,6 +4,23 @@ Alle relevanten Änderungen pro Release. Format orientiert sich an [Keep a Chang
 
 ---
 
+## [1.5.3] – 2026-09-11
+
+### Behoben
+
+- **Service Worker löscht nur noch eigene Caches** (`sw.js`): Der `activate`-Handler
+  löschte beim Update alle Caches außer dem aktuellen. Der Cache-Speicher gilt aber je
+  Herkunft, nicht je Pfad — und unter `martinkammler.github.io` liegt neben LifeguardClock
+  auch LifeguardCount. Ein LifeguardClock-Update entfernte dadurch dessen Offline-Cache.
+  Gelöscht wird jetzt nur noch, was mit dem neuen `CACHE_PREFIX` (`lgc-shell-`) beginnt.
+  Regressionstest in `tests/test_sw.html` (Suite „Cache-Aufräumen").
+
+### Geändert
+
+- `APP_VERSION` 1.5.3, damit `CACHE_NAME` = `lgc-shell-v1.5.3`.
+
+---
+
 ## [1.5.2] – 2026-08-16
 
 ### Geändert
